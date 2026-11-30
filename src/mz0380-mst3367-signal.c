@@ -189,7 +189,8 @@ int mst3367_set_auto_position(struct mz0380_dev *dev, bool enable)
  */
 static int
 mst3367_commit_digital_output(struct mz0380_dev *dev,
-			      const struct v4l2_dv_timings *timings)
+			      const struct v4l2_dv_timings *timings,
+			      bool *committed)
 {
 	const struct v4l2_bt_timings *bt = &timings->bt;
 	u64 total = (u64)V4L2_DV_BT_FRAME_WIDTH(bt) *
@@ -205,6 +206,8 @@ mst3367_commit_digital_output(struct mz0380_dev *dev,
 	int ret;
 
 	lockdep_assert_held(&mst3367_lock);
+	if (committed)
+		*committed = false;
 	/*
 	 * M247: re-committing an unchanged mode freezes and retimes a receiver
 	 * that may be feeding a running encoder - at every reattachment and
@@ -253,6 +256,9 @@ mst3367_commit_digital_output(struct mz0380_dev *dev,
 	if (!ret && !clear_ret) {
 		dev->mst_committed = *timings;
 		dev->mst_committed_valid = true;
+		mz0380_it66121_commit_mode_locked(dev, timings);
+		if (committed)
+			*committed = true;
 	}
 	return ret ? ret : clear_ret;
 }
@@ -569,6 +575,7 @@ int mz0380_mst3367_read_signal(struct mz0380_dev *dev,
 	bool acquisition_enabled = false;
 	bool saw_full_lock = false;
 	bool scaled = false;
+	bool newly_committed = false;
 	unsigned long deadline;
 	u8 detect = 0;
 	int ret;
@@ -636,7 +643,8 @@ int mz0380_mst3367_read_signal(struct mz0380_dev *dev,
 	if (match) {
 		ret = mst3367_set_auto_position(dev, false);
 		if (!ret)
-			ret = mst3367_commit_digital_output(dev, match);
+			ret = mst3367_commit_digital_output(dev, match,
+							    &newly_committed);
 		if (!ret) {
 			*out = *match;
 			mst3367_log_mode(dev, match, &m, scaled);
@@ -655,5 +663,14 @@ int mz0380_mst3367_read_signal(struct mz0380_dev *dev,
 
 out_unlock:
 	mutex_unlock(&mst3367_lock);
+	/*
+	 * Sync the MST3367 input colourspace CSC right after a fresh commit so
+	 * HDMI OUT passthrough has accurate colours even before any capture
+	 * application opens /dev/video* and starts streaming.
+	 */
+	if (!ret && newly_committed && mz0380_enable_passthrough) {
+		if (!mz0380_mst3367_refresh_colourspace(dev))
+			mz0380_mst3367_apply_csc_mode(dev);
+	}
 	return ret;
 }

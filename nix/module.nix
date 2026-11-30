@@ -10,7 +10,10 @@ let
 
   # Only what the user set: the driver's built-in defaults are the validated
   # configuration, so nothing is written for an option left alone.
-  params = lib.optionalAttrs (!cfg.enableAudio) { enable_audio = false; } // cfg.moduleOptions;
+  params =
+    lib.optionalAttrs (!cfg.enableAudio) { enable_audio = false; }
+    // lib.optionalAttrs (!cfg.enablePassthrough) { enable_passthrough = false; }
+    // cfg.moduleOptions;
   render = v: if lib.isBool v then (if v then "1" else "0") else toString v;
   optionsLine = lib.concatStringsSep " " (lib.mapAttrsToList (k: v: "${k}=${render v}") params);
 in
@@ -26,6 +29,16 @@ in
         (module parameter enable_audio, on by default in the driver). Set to
         false for a video-only card. Takes effect when the module is next
         loaded, i.e. after a reboot or `modprobe -r mz0380 && modprobe mz0380`.
+      '';
+    };
+
+    enablePassthrough = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Whether to enable the card's IT66121 HDMI OUT passthrough (module
+        parameter enable_passthrough, on by default in the driver). Set to
+        false to leave HDMI OUT disabled.
       '';
     };
 

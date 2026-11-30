@@ -166,12 +166,19 @@ static void mz0380_resume_work_fn(struct work_struct *work)
 	int ret;
 
 	ret = mz0380_firmware_load(dev);
-	if (ret)
+	if (ret) {
 		dev_warn(&dev->pci->dev,
 			 "resume: card handshake failed (%d); capture is unavailable until the module is reloaded\n",
 			 ret);
-	else
+	} else {
 		dev_info(&dev->pci->dev, "resume: card handshake complete\n");
+		if (mz0380_enable_passthrough) {
+			struct v4l2_dv_timings timings;
+
+			mz0380_mst3367_bringup(dev);
+			mz0380_query_signal(dev, &timings);
+		}
+	}
 }
 
 /* IRQ and DMA windows. A failure costs streaming, never the node. */
@@ -294,6 +301,7 @@ static void mz0380_finidev(struct pci_dev *pci_dev)
 	 * kept open past this point has nothing left to stop when it closes.
 	 */
 	mz0380_card_cleanup(dev);
+	mz0380_it66121_shutdown(dev);
 	mz0380_dma_stop(dev);
 	/*
 	 * M84: free the IRQ BEFORE any MMIO mapping goes away. On the shared
@@ -325,6 +333,7 @@ static void mz0380_shutdown(struct pci_dev *pci_dev)
 		return;
 
 	cancel_work_sync(&dev->resume_work);
+	mz0380_it66121_shutdown(dev);
 	mz0380_dma_quiesce(dev);
 	pci_clear_master(pci_dev);
 }
@@ -349,6 +358,7 @@ static int mz0380_suspend(struct device *d)
 	cancel_work_sync(&dev->resume_work);
 	if (dev->video_registered && vb2_is_streaming(&dev->vb_queue))
 		vb2_queue_error(&dev->vb_queue);
+	mz0380_it66121_shutdown(dev);
 	mz0380_dma_quiesce(dev);
 	pci_clear_master(pci_dev);
 	return 0;
@@ -374,6 +384,7 @@ static int mz0380_resume(struct device *d)
 	dev->mst_b2_48_valid = false;
 	dev->mst_committed_valid = false;
 	dev->signal_locked = false;
+	mz0380_it66121_suspend_reset(dev);
 	queue_work(MZ0380_SYSTEM_WQ, &dev->resume_work);
 	return 0;
 }

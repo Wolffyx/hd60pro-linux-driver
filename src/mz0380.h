@@ -355,6 +355,18 @@ struct mz0380_dev {
 	u16 mst_unsupported_htotal;
 	u16 mst_unsupported_vtotal;
 
+	/* IT66121 HDMI OUT transmitter (experimental passthrough) */
+	bool it66121_present;
+	bool it66121_inited;
+	bool it66121_enabled;
+	bool it66121_timings_valid;
+	u8 it66121_rev;
+	u8 it66121_vic;
+	u8 it66121_last_status;
+	u8 it66121_audio_mode;
+	unsigned int it66121_preset;
+	struct v4l2_dv_timings it66121_timings;
+
 	/* ALSA (M246) */
 	struct snd_card *snd_card;
 	void *snd_pcm;
@@ -398,6 +410,8 @@ struct mz0380_dev {
 
 extern bool mz0380_enable_video;
 extern bool mz0380_enable_audio;
+extern bool mz0380_enable_passthrough;
+extern bool mz0380_passthrough_debug;
 extern bool mz0380_raw_deliver;
 extern bool mz0380_persistent_h264;
 extern bool mz0380_stream_without_signal;
@@ -586,6 +600,19 @@ int mz0380_mst3367_watch(struct mz0380_dev *dev, unsigned int secs);
 int mz0380_mst3367_reload_edid(struct mz0380_dev *dev);
 int mz0380_mst3367_hpd_pulse(struct mz0380_dev *dev, unsigned int count,
 			     unsigned int gap_ms);
+
+/* ---- IT66121 HDMI OUT transmitter (mz0380-it66121.c) -------------------- */
+
+#define MZ0380_IT66121_SYS_HPD		BIT(6)
+#define MZ0380_IT66121_SYS_RXSEN	BIT(5)
+#define MZ0380_IT66121_SYS_VIDSTABLE	BIT(4)
+
+void mz0380_it66121_commit_mode_locked(struct mz0380_dev *dev,
+				       const struct v4l2_dv_timings *timings);
+void mz0380_it66121_shutdown(struct mz0380_dev *dev);
+void mz0380_it66121_suspend_reset(struct mz0380_dev *dev);
+int mz0380_it66121_cmd(struct mz0380_dev *dev, const char *args);
+const char *mz0380_it66121_preset_name(unsigned int preset);
 
 /* ---- ALSA (mz0380-audio.c) ---------------------------------------------- */
 

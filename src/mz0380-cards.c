@@ -120,6 +120,17 @@ int mz0380_card_setup(struct mz0380_dev *dev)
 				 ret);
 	}
 
+	/*
+	 * Probe the HDMI input once at load (zero encoder spawns, non-fatal)
+	 * so IT66121 HDMI OUT passthrough lights up immediately even before
+	 * any V4L2 application opens /dev/video*.
+	 */
+	if (mz0380_enable_passthrough) {
+		struct v4l2_dv_timings timings;
+
+		mz0380_query_signal(dev, &timings);
+	}
+
 	return 0;
 }
 
