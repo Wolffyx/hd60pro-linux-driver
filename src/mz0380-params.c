@@ -67,6 +67,16 @@ module_param_named(enable_audio, mz0380_enable_audio, bool, 0444);
 MODULE_PARM_DESC(enable_audio,
 		 "register an ALSA capture device for HDMI audio (default 1; 0 = video only)");
 
+bool mz0380_enable_passthrough = true;
+module_param_named(enable_passthrough, mz0380_enable_passthrough, bool, 0644);
+MODULE_PARM_DESC(enable_passthrough,
+		 "enable IT66121 HDMI OUT passthrough (default 1; 0 = disable)");
+
+bool mz0380_passthrough_debug;
+module_param_named(passthrough_debug, mz0380_passthrough_debug, bool, 0644);
+MODULE_PARM_DESC(passthrough_debug,
+		 "TEST ONLY (default 0). 1 allows raw IT66121 I2C register writes via /proc/mz0380-hdmi ('tx wr <reg> <val>')");
+
 /* SET_AIC_PARAMS (op 0x2a). Audio is the only user of the non-default values. */
 bool mz0380_aic_every_frame;
 module_param_named(aic_every_frame, mz0380_aic_every_frame, bool, 0644);

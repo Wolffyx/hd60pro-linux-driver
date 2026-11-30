@@ -18,6 +18,7 @@ budget](#the-encoder-spawn-budget) before you start experimenting.
 | No source | a NO SIGNAL picture at 2 fps instead of a frozen frame or a timeout, in every format |
 | Hot-plug | unplug and replug the source mid-capture, or swap it for one at another frame rate; the stream carries on |
 | Audio | HDMI audio as an ALSA capture device (48 kHz stereo), on by default |
+| Passthrough | HDMI OUT video + 48 kHz stereo LPCM audio via the onboard IT66121 transmitter, on by default (zero encoder spawns) |
 | Conformance | `v4l2-compliance` clean |
 
 Applications choose the format. `YU12` is the default; OBS should be set to
@@ -92,6 +93,7 @@ Module parameters are NixOS options too, instead of `/etc/modprobe.d`:
 hardware.mz0380 = {
   enable = true;
   enableAudio = false;                        # video only (audio is on by default)
+  enablePassthrough = false;                  # disable HDMI OUT passthrough (on by default)
   moduleOptions = { raw_deliver = false; };   # any other parameter
 };
 ```
@@ -271,6 +273,8 @@ None are needed. `modinfo mz0380` lists them all; the ones worth knowing:
 | `raw_full_range` | 0 | label uncompressed formats full-range (0-255) |
 | `dma_iova_base` | 0x100000000 | where the 4 GiB-aligned DMA windows go, if that range is taken |
 | `enable_audio` | 1 | register the HDMI audio capture device; 0 = video only |
+| `enable_passthrough` | 1 | enable IT66121 HDMI OUT passthrough; 0 = disable |
+| `passthrough_debug` | 0 | TEST ONLY: 1 allows raw IT66121 I2C writes (`tx wr`) via `/proc/mz0380-hdmi` |
 | `enable_video` | 1 | 0 brings the card up without a video node |
 
 Set them in `/etc/modprobe.d/mz0380.conf` (installed with commented examples).
@@ -309,6 +313,12 @@ resolution, or the automatic restarts are used up (`mode follow` in
 `/proc/mz0380-state`, and the log says which). Restart the capture in the
 application; a module reload is not needed.
 
+**Permission denied on `/dev/video*` or ALSA capture** - add your user to the
+`video` and `audio` groups (`sudo usermod -aG video,audio "$USER"` and log back
+in). On multi-seat or display-manager setups where `gdm` holds `seat0`,
+`uaccess` may not grant ACLs automatically; group membership (or
+`sudo setfacl -m u:"$USER":rw /dev/video0 /dev/snd/pcmC*D*c`) resolves it.
+
 **Wrong colours** (green/magenta cast) after the source switched modes -
 `echo csc | sudo tee /proc/mz0380-hdmi` re-reads the source colour space.
 
@@ -326,7 +336,7 @@ When reporting a problem, include `v4l2-ctl -d "$NODE" --log-status` output
 |---|---|
 | `/proc/mz0380` | cards, PCI identity, firmware version, node |
 | `/proc/mz0380-state` | pipeline, signal and per-format delivery counters; free to read while capturing |
-| `/proc/mz0380-hdmi` | receiver commands (root): `watch`, `csc`, `hpd`, `edid` - see `cat /proc/mz0380-hdmi` |
+| `/proc/mz0380-hdmi` | receiver & transmitter commands (root): `watch`, `csc`, `hpd`, `edid`, `tx` (`status`, `on`, `off`, `mode rgb\|yuv422`, `audio i2s\|spdif\|off`) - see `cat /proc/mz0380-hdmi` |
 | `dyndbg` | `insmod mz0380.ko dyndbg='format ^mbx +p'` logs every command sent to the card; `dyndbg=+p` logs everything |
 
 For development, `./mz0380-live.sh load|status|watch|unload` builds, smoke
@@ -347,6 +357,7 @@ src/mz0380-cards.c        board table, probe-time setup
 src/mz0380-mailbox.c      the card's command mailbox
 src/mz0380-fw.c           handshake with the firmware the card booted
 src/mz0380-mst3367*.c     the MST3367 HDMI receiver (bring-up, mode detection)
+src/mz0380-it66121.c      the IT66121 HDMI transmitter (HDMI OUT passthrough)
 src/mz0380-signal.c       signal state, hot-plug recovery, DV timings ioctls
 src/mz0380-video.c        V4L2 node: formats, inputs, controls
 src/mz0380-vb2.c          stream start/stop, persistent encoder attach
