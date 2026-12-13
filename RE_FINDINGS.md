@@ -16234,3 +16234,24 @@ overrun, no IOMMU faults; spawns this power cycle: 5.
 
 With this, every audio property M257 listed is verified: content, byte order,
 48 kHz rate, independent stereo, and left/right order.
+
+## M262 (static, 2026-12-13): measured audio rate, for the long-session drift
+
+Issue #32: audio drifts behind video in OBS after 30-60 min; removing and
+re-adding the audio source resets it, and the reporter says the Windows driver
+does the same. The video side cannot drift: every buffer is stamped with the
+host's monotonic clock on arrival. The audio side is a ring that declares
+exactly `aic_freq` (48 kHz) but is filled at whatever rate the card delivers,
+which follows the source's clock. Any difference accumulates in an application
+that trusts the declared rate.
+
+`/proc/mz0380-state` now has an `audio rate` line: bytes delivered over the
+host-clock span of the slot events (N events span N-1 slots, so one average
+slot is left out), against the nominal rate, in ppm. 0.1% (1000 ppm) is ~1.8 s
+per 30 min.
+
+The fix is outside the driver: an ALSA device cannot report a rate that moves.
+PipeWire resamples a non-driver ALSA source to the graph clock, so OBS through
+a PulseAudio/PipeWire source should hold sync (README Troubleshooting).
+Unverified: needs the reporter's `audio rate` after 30 min, and a long OBS run
+through PipeWire.

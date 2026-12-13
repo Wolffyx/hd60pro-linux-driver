@@ -309,6 +309,15 @@ resolution, or the automatic restarts are used up (`mode follow` in
 `/proc/mz0380-state`, and the log says which). Restart the capture in the
 application; a module reload is not needed.
 
+**Audio slowly drifts out of sync** over a long session (30 min or more) -
+the card delivers audio on the source's clock, which is never exactly the
+48 kHz the ALSA device declares, and an application reading the ALSA device
+directly (OBS "Audio Capture Device (ALSA)") lets the difference build up.
+Capture it through PipeWire instead - in OBS, an "Audio Input Capture
+(PulseAudio)" source with the card selected - which resamples it to its own
+clock. After a few minutes of capture, the `audio rate` line in
+`/proc/mz0380-state` shows how far the card runs from 48 kHz.
+
 **Wrong colours** (green/magenta cast) after the source switched modes -
 `echo csc | sudo tee /proc/mz0380-hdmi` re-reads the source colour space.
 
