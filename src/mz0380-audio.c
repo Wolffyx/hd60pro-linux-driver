@@ -258,9 +258,10 @@ static int mz0380_pcm_match(struct mz0380_pcm *pcm, struct mz0380_dev *dev,
 		pcm->match_frames = 0;
 		return 0;
 	}
+	/* now is this slot's arrival, so its frames count: else err sits at -1 slot */
+	pcm->match_frames += frames;
 	err = (s64)pcm->match_frames -
 	      (s64)div_u64((now - pcm->match_t0) * rt->rate, NSEC_PER_SEC);
-	pcm->match_frames += frames;
 	if (abs(err) > MZ0380_MATCH_RESET_FRAMES) {
 		pcm->match_t0 = 0;
 		return 0;
