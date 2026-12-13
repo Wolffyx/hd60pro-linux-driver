@@ -332,6 +332,14 @@ After a few minutes of capture, the `audio rate` line in `/proc/mz0380-state`
 shows how far the card runs from its nominal rate, the source rate it
 detected, and how many frames `audio_rate_match` has dropped or repeated.
 
+**The card is missing from OBS's "Audio Capture Device (ALSA)" list** - OBS
+lists only an ALSA card's `front:` device, which alsa-lib defines only for
+drivers it knows. `make install` / `make dkms-install` (and the NixOS module)
+add one in `/etc/alsa/conf.d/50-mz0380.conf`; restart OBS after installing.
+Without it, pick "Custom" and enter `hw:CARD=mz0380,DEV=0`. PipeWire holds the
+card while its profile is on: use a PipeWire source instead, or free the card
+with `pactl set-card-profile alsa_card.<the card> off`.
+
 **Audio plays too fast or too slow** (wrong pitch) - the source sends 44.1 or
 32 kHz. The driver measures it (`audio: the source sends 44100 Hz` in dmesg)
 and, with the default `audio_rate=0`, offers that rate at the next capture
