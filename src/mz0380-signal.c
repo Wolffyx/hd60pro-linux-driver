@@ -51,7 +51,7 @@ static const struct v4l2_dv_timings_cap mz0380_timings_cap = {
 /*
  * M247: the timings the receiver can actually recognise (the MST3367 mode
  * table), not every CEA-861 timing inside the capability box - those included
- * 640x480 and 576p, which detection can never report.
+ * 640x480, which detection can never report. 576p50 joined in M263.
  */
 static const struct v4l2_dv_timings mz0380_supported_timings[] = {
 	V4L2_DV_BT_CEA_1920X1080P60,
@@ -65,6 +65,7 @@ static const struct v4l2_dv_timings mz0380_supported_timings[] = {
 	V4L2_DV_BT_CEA_1280X720P50,
 	V4L2_DV_BT_CEA_1280X720P30,
 	V4L2_DV_BT_CEA_720X480P59_94,
+	V4L2_DV_BT_CEA_720X576P50,
 };
 
 u32 mz0380_source_fps(const struct v4l2_dv_timings *timings)

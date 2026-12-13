@@ -13,7 +13,7 @@ budget](#the-encoder-spawn-budget) before you start experimenting.
 
 | | |
 |---|---|
-| Video | HDMI in, 1920x1080 at the source rate (50/60 fps tested; 1080i, 720p and 480p are detected but untested) |
+| Video | HDMI in, 1920x1080 at the source rate (50/60 fps tested; 1080i, 720p, 576p and 480p are detected but untested; 480i/576i are not supported yet) |
 | Formats | `YU12` (I420), `NV12`, `YV12` uncompressed, and `H264` from the card's own encoder |
 | No source | a NO SIGNAL picture at 2 fps instead of a frozen frame or a timeout, in every format |
 | Hot-plug | unplug and replug the source mid-capture, or swap it for one at another frame rate; the stream carries on |
@@ -325,7 +325,9 @@ booting. Remove power fully, then try again.
 **Picture shows NO SIGNAL with a source connected** - check
 `v4l2-ctl -d "$NODE" --query-dv-timings`. If it reports no link, the source is
 not transmitting: wake it, or toggle its HDMI output. If the log says the
-source mode is not supported, set the source to 1080p, 1080i, 720p or 480p.
+source mode is not supported, set the source to 1080p, 1080i, 720p, 576p or
+480p - and please post that log line in an issue: its counters are what a new
+mode needs.
 
 **A camera leaves HDMI mode when the module loads** - the first load after a
 power-up has to reset the HDMI receiver, and a camera reads that as an unplug;
