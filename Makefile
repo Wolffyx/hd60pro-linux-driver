@@ -20,6 +20,7 @@ mz0380-objs := \
 	src/mz0380-mst3367.o \
 	src/mz0380-mst3367-signal.o \
 	src/mz0380-mst3367-debug.o \
+	src/mz0380-it66121.o \
 	src/mz0380-dma.o \
 	src/mz0380-dma-stream.o \
 	src/mz0380-dma-drain.o \
