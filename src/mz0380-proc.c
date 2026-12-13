@@ -210,6 +210,14 @@ static void mz0380_state_receiver(struct seq_file *m, struct mz0380_dev *dev)
 		seq_printf(m, "  recovery  : %s, last card frame %ums ago\n",
 			   READ_ONCE(dev->signal_recovering) ? "active" : "idle",
 			   jiffies_to_msecs(jiffies - last));
+	if (mz0380_enable_passthrough)
+		seq_printf(m, "  hdmi out  : %s, VIC %u, %s, audio %s, HPD %u RxSen %u VidStable %u (M261)\n",
+			   dev->it66121_on ? "on" : "off", dev->it66121_vic,
+			   dev->it66121_mode ? "yuv422" : "rgb",
+			   dev->it66121_audio_off ? "off" : "on",
+			   !!(dev->it66121_status & MZ0380_IT66121_SYS_HPD),
+			   !!(dev->it66121_status & MZ0380_IT66121_SYS_RXSEN),
+			   !!(dev->it66121_status & MZ0380_IT66121_SYS_VIDSTABLE));
 }
 
 static int mz0380_proc_state_show(struct seq_file *m, void *v)
@@ -289,6 +297,8 @@ static const struct {
 	  "hpd [n] [gap_ms] pulse hot-plug n times (default 5 x 4000 ms)" },
 	{ "edid", mz0380_hdmi_edid,
 	  "edid             re-push the EDID and re-pulse hot-plug" },
+	{ "tx", mz0380_it66121_cmd,
+	  "tx [status|on|off|mode rgb|mode yuv422|audio on|audio off]  HDMI OUT (enable_passthrough=1)" },
 };
 
 static int mz0380_proc_hdmi_show(struct seq_file *m, void *v)

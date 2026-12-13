@@ -18,6 +18,7 @@ budget](#the-encoder-spawn-budget) before you start experimenting.
 | No source | a NO SIGNAL picture at 2 fps instead of a frozen frame or a timeout, in every format |
 | Hot-plug | unplug and replug the source mid-capture, or swap it for one at another frame rate; the stream carries on |
 | Audio | HDMI audio as an ALSA capture device (48 kHz stereo), on by default |
+| HDMI OUT | experimental, off by default: `enable_passthrough=1` sends the source on to a TV or monitor on the card's HDMI OUT port, video and 48 kHz stereo, no encoder spawn ([HDMI OUT](#hdmi-out-passthrough)) |
 | Conformance | `v4l2-compliance` clean |
 
 Applications choose the format. `YU12` is the default; OBS should be set to
@@ -271,9 +272,32 @@ None are needed. `modinfo mz0380` lists them all; the ones worth knowing:
 | `raw_full_range` | 0 | label uncompressed formats full-range (0-255) |
 | `dma_iova_base` | 0x100000000 | where the 4 GiB-aligned DMA windows go, if that range is taken |
 | `enable_audio` | 1 | register the HDMI audio capture device; 0 = video only |
+| `enable_passthrough` | 0 | 1 = drive the HDMI OUT port (experimental, see [HDMI OUT](#hdmi-out-passthrough)) |
 | `enable_video` | 1 | 0 brings the card up without a video node |
 
 Set them in `/etc/modprobe.d/mz0380.conf` (installed with commented examples).
+
+## HDMI OUT passthrough
+
+Experimental and off by default. With `options mz0380 enable_passthrough=1`
+(NixOS: `hardware.mz0380.moduleOptions.enable_passthrough = true;`) the driver
+programs the card's IT66121 HDMI transmitter whenever the receiver locks to a
+new mode, so whatever is plugged into HDMI IN also shows on HDMI OUT - from
+module load, before any capture application starts, and costing no encoder
+spawn. Capture is unaffected; a transmitter failure is logged and ignored.
+
+- Output is RGB by default; `echo 'tx mode yuv422' | sudo tee /proc/mz0380-hdmi`
+  sends YCbCr 4:2:2 instead. `tx off`, `tx on`, `tx audio off|on` and
+  `tx status` (to dmesg) are the other commands.
+- Audio is labelled 48 kHz. A source sending 44.1 or 32 kHz is passed on with
+  the wrong label.
+- `/proc/mz0380-state` has an `hdmi out` line: on/off, the VIC sent, and the
+  sink's HPD / RxSen and the transmitter's VidStable.
+- Verified at 1080p60 (PS5 into a TV). Other modes are untested.
+
+Contributed by [@IngeniiImperator](https://github.com/IngeniiImperator)
+([PR #31](https://github.com/Wolffyx/hd60pro-linux-driver/pull/31)), who
+identified the transmitter and its bus settings on the board.
 
 ## Troubleshooting
 
@@ -326,7 +350,7 @@ When reporting a problem, include `v4l2-ctl -d "$NODE" --log-status` output
 |---|---|
 | `/proc/mz0380` | cards, PCI identity, firmware version, node |
 | `/proc/mz0380-state` | pipeline, signal and per-format delivery counters; free to read while capturing |
-| `/proc/mz0380-hdmi` | receiver commands (root): `watch`, `csc`, `hpd`, `edid` - see `cat /proc/mz0380-hdmi` |
+| `/proc/mz0380-hdmi` | receiver and HDMI OUT commands (root): `watch`, `csc`, `hpd`, `edid`, `tx` - see `cat /proc/mz0380-hdmi` |
 | `dyndbg` | `insmod mz0380.ko dyndbg='format ^mbx +p'` logs every command sent to the card; `dyndbg=+p` logs everything |
 
 For development, `./mz0380-live.sh load|status|watch|unload` builds, smoke
@@ -347,6 +371,7 @@ src/mz0380-cards.c        board table, probe-time setup
 src/mz0380-mailbox.c      the card's command mailbox
 src/mz0380-fw.c           handshake with the firmware the card booted
 src/mz0380-mst3367*.c     the MST3367 HDMI receiver (bring-up, mode detection)
+src/mz0380-it66121.c      the IT66121 HDMI transmitter (HDMI OUT passthrough)
 src/mz0380-signal.c       signal state, hot-plug recovery, DV timings ioctls
 src/mz0380-video.c        V4L2 node: formats, inputs, controls
 src/mz0380-vb2.c          stream start/stop, persistent encoder attach
@@ -449,6 +474,11 @@ kept because the alternative is worse, not because it could not be avoided:
 
 Since the project is GPL-2.0-or-later regardless, the honest thing is to keep
 the citation rather than paraphrase the code to obscure it.
+
+**IT66121 HDMI OUT support** was contributed by
+[@IngeniiImperator](https://github.com/IngeniiImperator) (PR #31), who found
+the transmitter and its bus settings on the board; its CSC tables match the
+vendor Windows driver's.
 
 **Everything else** comes from this project's own reverse engineering of the
 card's firmware image (`ep.ko`, `video_capture_mgr`, `tinyvenc5`/`tinyvenc7`)
