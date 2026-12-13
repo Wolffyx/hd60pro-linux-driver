@@ -46,11 +46,13 @@ do_unload() {
 	# freshly generated files there; only an explicit user unload should remove
 	# root-owned outputs that can obstruct the next non-root build.
 	local cleanup_generated=${1:-1}
-	local node
+	local node holders
+	# Apps that hold the node are NOT killed: unbinding below removes the
+	# node and the ALSA card like a USB unplug (OBS then closes them itself).
 	node=$(find_node 2>/dev/null || true)
 	if [ -n "$node" ]; then
-		fuser -k "$node" 2>/dev/null && echo "killed the process holding $node"
-		sleep 1
+		holders=$(fuser "$node" 2>/dev/null | xargs -r ps -o comm= -p | sort -u | xargs)
+		[ -z "$holders" ] || echo "$node is open in: $holders (not killed)"
 	fi
 	if [ -d /sys/module/mz0380 ]; then
 		scripts/mz0380-spawns.sh commit 2>/dev/null || true
@@ -68,11 +70,21 @@ do_unload() {
 			echo "unbinding $(basename "$dev") to release open handles (refcnt $(cat /sys/module/mz0380/refcnt))"
 			echo "$(basename "$dev")" > /sys/bus/pci/drivers/mz0380/unbind
 		done
-		sleep 1
+		# an app sees the node vanish and closes it; give it time
+		local i
+		for i in $(seq 20); do
+			[ "$(cat /sys/module/mz0380/refcnt 2>/dev/null || echo 0)" -gt 0 ] || break
+			sleep 0.5
+		done
 	fi
 	if rmmod mz0380 2>/dev/null; then
 		echo "module unloaded"
 		scripts/mz0380-spawns.sh unloaded 2>/dev/null || true
+	elif [ "$(cat /sys/module/mz0380/initstate 2>/dev/null)" = live ] &&
+	     [ "$(cat /sys/module/mz0380/refcnt 2>/dev/null || echo 0)" -gt 0 ]; then
+		echo "an app still holds the removed device (refcnt $(cat /sys/module/mz0380/refcnt));"
+		echo "close it (or remove its capture source), then run unload again."
+		return 1
 	elif [ -d /sys/module/mz0380 ]; then
 		echo "rmmod FAILED - state=$(cat /sys/module/mz0380/initstate 2>/dev/null)"
 		echo "if that says 'going' the module is wedged; power-cycle at mains."
@@ -123,6 +135,13 @@ load)
 	. scripts/mz0380-build.sh
 	MZKO=$(mz0380_resolve_module) || exit 1
 
+	# Unload the previous instance first (unplug-style: apps are not killed),
+	# so the smoke test below starts from no module. Keeps MZKO: deleting the
+	# just-built module here makes insmod fail with ENOENT.
+	do_unload 0 | grep -v "module was not loaded" ||
+		true
+	[ -d /sys/module/mz0380 ] && { echo "previous mz0380 still loaded - not loading"; exit 1; }
+
 	# M85: never leave a module loaded that cannot unload cleanly. An oops in
 	# the exit path wedges it in MODULE_STATE_GOING, which no rmmod clears -
 	# and this script deliberately leaves the module in place, so the check
@@ -141,9 +160,6 @@ load)
 		echo "(load/unload smoke test clean)"
 	fi
 
-	# Stop any previous instance, but retain MZKO resolved above: deleting the
-	# just-built module here makes the following insmod fail with ENOENT.
-	do_unload 0 >/dev/null 2>&1
 	sleep 1
 	modprobe -a videodev videobuf2-v4l2 videobuf2-vmalloc v4l2-dv-timings snd-pcm
 
