@@ -67,6 +67,12 @@ module_param_named(enable_audio, mz0380_enable_audio, bool, 0444);
 MODULE_PARM_DESC(enable_audio,
 		 "register an ALSA capture device for HDMI audio (default 1; 0 = video only)");
 
+/* M261: off until HDMI OUT has been through the release-gate run. */
+bool mz0380_enable_passthrough;
+module_param_named(enable_passthrough, mz0380_enable_passthrough, bool, 0444);
+MODULE_PARM_DESC(enable_passthrough,
+		 "drive the HDMI OUT port (IT66121 transmitter) with the captured source (default 0; experimental)");
+
 /* SET_AIC_PARAMS (op 0x2a). Audio is the only user of the non-default values. */
 bool mz0380_aic_every_frame;
 module_param_named(aic_every_frame, mz0380_aic_every_frame, bool, 0644);

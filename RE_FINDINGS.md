@@ -16234,3 +16234,46 @@ overrun, no IOMMU faults; spawns this power cycle: 5.
 
 With this, every audio property M257 listed is verified: content, byte order,
 48 kHz rate, independent stereo, and left/right order.
+
+## M261 (static, 2026-12-13): HDMI OUT passthrough through the IT66121
+
+Contributed by IngeniiImperator in PR #31 and reworked for merge. The chip at
+I2C 0x98 - the one earlier notes called "fitted but never written" - is an
+ITE IT66121 HDMI transmitter (vendor 0x4954, device 0x612) driving the HDMI
+OUT port. The PR's hardware findings on `1cfa:0006` at 1080p60:
+
+| | |
+|---|---|
+| bus | 16-bit non-sequential YCbCr 4:2:2 (`0x70=0x40`, `0x71=0x1c`) |
+| sync | separate HSYNC/VSYNC/DE; embedded sync never sets VidStable |
+| clock | inverted pixel-clock latch edge (`0x59` bit3), needed at 148.5 MHz |
+| audio | I2S input 0, N = 6144 (48 kHz), auto CTS |
+
+Checked statically against the vendor Windows driver: the BT.709 YUV->RGB
+table is byte-identical to its 709 entry, the `00 80 00` offsets to 0x73 match,
+and so does the soft reset (0x3d to 0x04). The PR's BT.601 table was not the
+vendor's; the vendor bytes are used.
+
+Changes from the PR, all from its review:
+
+- The MST3367 CSC re-read after each fresh commit is gone: it used the
+  standalone BANK2 0x48 read M133 showed returns 0x00 right after lock, and it
+  was on for every user. HDMI OUT gets its CSC the way stream start does
+  (output diag, then the cached value), and only when no stream runs.
+- Transmitter programming (~110 mailbox I2C transactions) moved out of the
+  receiver commit, which the signal monitor reaches while streaming, into a
+  work item. The same work makes the load and resume signal query, under
+  `dev->lock`, so it neither delays probe nor races an early ioctl, and it
+  runs with `enable_video=0` too.
+- Every I2C access keeps the first error; a failed setup is not reported as
+  on.
+- VIC: 720p30 is 62 (was 19), 576p50 is 17, anything unlisted is 0 (was 16).
+- `enable_passthrough` defaults to 0 and is read-only at runtime; `tx`
+  commands refuse when it is 0. The raw `tx wr` path, `passthrough_debug`,
+  the S/PDIF audio choice and the `preset` alias were dropped.
+- 48 kHz is still hard-coded in N and the channel status (noted in the code
+  and README).
+
+Not run on our card yet. Gate before the default flips: a power-cycled M85
+smoke test and M247 verify with `enable_passthrough=1` (capture must stay clean
+in YU12 and H.264), plus HDMI OUT into a monitor at 1080p60, 1080p50 and 720p60.

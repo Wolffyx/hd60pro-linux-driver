@@ -102,6 +102,7 @@ static int mz0380_dev_setup(struct mz0380_dev *dev)
 	mz0380_signal_recovery_init(dev);
 	mz0380_no_signal_init(dev);
 	INIT_WORK(&dev->resume_work, mz0380_resume_work_fn);
+	mz0380_it66121_init(dev);
 	dev->fw_state = MZ0380_FW_STATE_NONE;
 	/*
 	 * M247: every archived load logged "MST3367 silent after reset
@@ -157,7 +158,8 @@ fail:
  * s2idle it may not. The handshake is the same either way - it is exactly what
  * every insmod does against a card that is already running - but it can take
  * seconds while the card boots, so it runs here rather than holding up resume.
- * The receiver is brought back up lazily by the next signal query.
+ * The receiver is brought back up lazily by the next signal query - at once
+ * with enable_passthrough, whose HDMI OUT work makes that query (M261).
  */
 static void mz0380_resume_work_fn(struct work_struct *work)
 {
@@ -172,6 +174,8 @@ static void mz0380_resume_work_fn(struct work_struct *work)
 			 ret);
 	else
 		dev_info(&dev->pci->dev, "resume: card handshake complete\n");
+	if (!ret)
+		mz0380_it66121_queue(dev);
 }
 
 /* IRQ and DMA windows. A failure costs streaming, never the node. */
@@ -257,9 +261,12 @@ static int mz0380_initdev(struct pci_dev *pci_dev,
 		 pci_dev->subsystem_vendor, pci_dev->subsystem_device,
 		 dev->fw_version_major, dev->fw_version_minor,
 		 dev->dma_armed ? "" : " - streaming unavailable");
+	/* M261: light HDMI OUT up without waiting for a capture application */
+	mz0380_it66121_queue(dev);
 	return 0;
 
 fail_dma:
+	mz0380_it66121_stop(dev);
 	mz0380_irq_release(dev);
 	mz0380_dma_teardown(dev);
 	mz0380_firmware_release(dev);
@@ -294,6 +301,7 @@ static void mz0380_finidev(struct pci_dev *pci_dev)
 	 * kept open past this point has nothing left to stop when it closes.
 	 */
 	mz0380_card_cleanup(dev);
+	mz0380_it66121_stop(dev);
 	mz0380_dma_stop(dev);
 	/*
 	 * M84: free the IRQ BEFORE any MMIO mapping goes away. On the shared
@@ -325,6 +333,7 @@ static void mz0380_shutdown(struct pci_dev *pci_dev)
 		return;
 
 	cancel_work_sync(&dev->resume_work);
+	mz0380_it66121_stop(dev);
 	mz0380_dma_quiesce(dev);
 	pci_clear_master(pci_dev);
 }
@@ -349,6 +358,7 @@ static int mz0380_suspend(struct device *d)
 	cancel_work_sync(&dev->resume_work);
 	if (dev->video_registered && vb2_is_streaming(&dev->vb_queue))
 		vb2_queue_error(&dev->vb_queue);
+	mz0380_it66121_stop(dev);
 	mz0380_dma_quiesce(dev);
 	pci_clear_master(pci_dev);
 	return 0;
@@ -374,6 +384,7 @@ static int mz0380_resume(struct device *d)
 	dev->mst_b2_48_valid = false;
 	dev->mst_committed_valid = false;
 	dev->signal_locked = false;
+	mz0380_it66121_resume(dev);
 	queue_work(MZ0380_SYSTEM_WQ, &dev->resume_work);
 	return 0;
 }
