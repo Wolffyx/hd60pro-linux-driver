@@ -698,6 +698,54 @@ static void mz0380_audio_event_snapshot(struct mz0380_dev *dev, u32 event)
 }
 
 /*
+ * M262: the rate the card really delivers, against the host clock. N slot
+ * events span N-1 slots of audio, so the first slot's (average) bytes are
+ * left out.
+ */
+u64 mz0380_audio_measured_mhz(struct mz0380_dev *dev)
+{
+	u64 ms = div_u64(dev->audio_last_ns - dev->audio_first_ns,
+			 NSEC_PER_MSEC);
+	u32 frame_bytes = mz0380_aic_channels * mz0380_aic_bits / 8;
+	u64 bytes;
+
+	if (!ms || !frame_bytes || dev->audio_slots < 2)
+		return 0;
+	bytes = dev->audio_bytes - div64_u64(dev->audio_bytes, dev->audio_slots);
+	return div64_u64(bytes * 1000000ULL, ms * frame_bytes);
+}
+
+/*
+ * M262: name the standard rate the source is sending once a few seconds have
+ * been measured. Kept across stream restarts: it is what audio_rate=0 offers
+ * at the next capture open.
+ */
+static void mz0380_audio_detect_rate(struct mz0380_dev *dev)
+{
+	static const unsigned int std[] = {
+		32000, 44100, 48000, 88200, 96000, 176400, 192000
+	};
+	u64 hz = div_u64(mz0380_audio_measured_mhz(dev), 1000);
+	unsigned int i;
+
+	if (dev->audio_last_ns - dev->audio_first_ns < 3 * NSEC_PER_SEC)
+		return;
+	for (i = 0; i < ARRAY_SIZE(std); i++) {
+		/* within 1%: a clock error, not another rate */
+		if (hz * 100 < std[i] * 99ULL || hz * 100 > std[i] * 101ULL)
+			continue;
+		if (dev->audio_detected_rate != std[i])
+			dev_info(&dev->pci->dev,
+				 "audio: the source sends %u Hz (measured %llu Hz)%s\n",
+				 std[i], hz,
+				 std[i] == mz0380_aic_freq ? "" :
+				 " - reopen the audio capture to get it at that rate");
+		dev->audio_detected_rate = std[i];
+		return;
+	}
+}
+
+/*
  * Measure how far into the slot the card wrote - from the end, against the
  * poison - hand at most one slot of it to ALSA, and re-poison what was written.
  */
@@ -731,6 +779,8 @@ static void mz0380_audio_consume_slot(struct mz0380_dev *dev, u32 slot)
 	len = min_t(size_t, extent, MZ0380_AUDIO_SLOT_SIZE);
 	mz0380_audio_push(dev, b->va, len);
 	dev->audio_bytes += len;
+	if (!(dev->audio_slots % 256))	/* ~5 s at 48 kHz */
+		mz0380_audio_detect_rate(dev);
 
 	memset(b->va, MZ0380_AUDIO_POISON_BYTE, extent);
 	dma_wmb();

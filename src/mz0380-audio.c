@@ -46,7 +46,18 @@ struct mz0380_pcm {
 	unsigned int buffer_bytes;
 	unsigned int hw_ptr;		/* next byte ALSA will be given    */
 	unsigned int period_pos;	/* bytes since the last period      */
+	/* M262 audio_rate_match: frames given since match_t0 (host clock) */
+	u64 match_t0;
+	u64 match_frames;
 };
+
+/*
+ * M262: how far delivery may run from the host clock before audio_rate_match
+ * corrects, and past which it starts over instead (a stall, a source change).
+ * Slots arrive 1024 frames apart, so less than that would chase arrival jitter.
+ */
+#define MZ0380_MATCH_DEADBAND_FRAMES	1536
+#define MZ0380_MATCH_RESET_FRAMES	(1536 * 16)
 
 /*
  * The ring is the card's private data, so it lives exactly as long as the
@@ -64,9 +75,18 @@ static int mz0380_pcm_open(struct snd_pcm_substream *ss)
 {
 	struct mz0380_pcm *pcm = to_pcm(ss);
 	struct snd_pcm_runtime *rt = ss->runtime;
-	unsigned int rate = mz0380_aic_freq;
+	unsigned int rate = mz0380_audio_rate;
 	unsigned int chans = mz0380_aic_channels;
 	unsigned long flags;
+
+	/* M262: audio_rate=0 offers what the source was measured sending */
+	if (!rate) {
+		spin_lock_irqsave(&pcm->lock, flags);
+		rate = pcm->dev ? pcm->dev->audio_detected_rate : 0;
+		spin_unlock_irqrestore(&pcm->lock, flags);
+	}
+	if (!rate)
+		rate = mz0380_aic_freq;
 
 	/*
 	 * One format: the one the card was told to produce. Anything the
@@ -143,6 +163,7 @@ static int mz0380_pcm_prepare(struct snd_pcm_substream *ss)
 	spin_lock_irqsave(&pcm->lock, flags);
 	pcm->hw_ptr = 0;
 	pcm->period_pos = 0;
+	pcm->match_t0 = 0;
 	if (pcm->dev)
 		pcm->dev->audio_alsa_prepares++;
 	spin_unlock_irqrestore(&pcm->lock, flags);
@@ -159,6 +180,7 @@ static int mz0380_pcm_trigger(struct snd_pcm_substream *ss, int cmd)
 	case SNDRV_PCM_TRIGGER_RESUME:
 		spin_lock(&pcm->lock);
 		pcm->running = true;
+		pcm->match_t0 = 0;
 		if (pcm->dev)
 			pcm->dev->audio_alsa_starts++;
 		spin_unlock(&pcm->lock);
@@ -197,6 +219,65 @@ static const struct snd_pcm_ops mz0380_pcm_ops = {
  * enough bytes have arrived - the slot size (4 KiB) and the period size the
  * application chose need not match.
  */
+static void mz0380_pcm_copy(struct mz0380_pcm *pcm, u8 *dst, const u8 *src,
+			    size_t len)
+{
+	while (len) {
+		size_t chunk = min_t(size_t, len,
+				     pcm->buffer_bytes - pcm->hw_ptr);
+
+		memcpy(dst + pcm->hw_ptr, src, chunk);
+		src += chunk;
+		len -= chunk;
+		pcm->hw_ptr = (pcm->hw_ptr + chunk) % pcm->buffer_bytes;
+		pcm->period_pos += chunk;
+	}
+}
+
+/*
+ * M262 audio_rate_match: the card delivers on the source's clock, video is
+ * stamped on the host's, and an application that trusts the declared rate
+ * drifts by the difference (issue #32). Hold delivery to declared rate x host
+ * time instead: past the deadband, drop or repeat one frame per slot - at most
+ * 1/1024, ~1000 ppm, one sample at a time. Returns the frames to add (+1),
+ * drop (-1) or 0. Called with pcm->lock held.
+ */
+static int mz0380_pcm_match(struct mz0380_pcm *pcm, struct mz0380_dev *dev,
+			    struct snd_pcm_runtime *rt, size_t frames)
+{
+	u64 now = ktime_get_ns();
+	s64 err;
+
+	if (!mz0380_audio_rate_match) {
+		pcm->match_t0 = 0;
+		return 0;
+	}
+	/* anchored at the END of the first slot, so that slot is not counted */
+	if (!pcm->match_t0) {
+		pcm->match_t0 = now;
+		pcm->match_frames = 0;
+		return 0;
+	}
+	err = (s64)pcm->match_frames -
+	      (s64)div_u64((now - pcm->match_t0) * rt->rate, NSEC_PER_SEC);
+	pcm->match_frames += frames;
+	if (abs(err) > MZ0380_MATCH_RESET_FRAMES) {
+		pcm->match_t0 = 0;
+		return 0;
+	}
+	if (err > MZ0380_MATCH_DEADBAND_FRAMES && frames > 1) {
+		pcm->match_frames--;
+		dev->audio_match_dropped++;
+		return -1;
+	}
+	if (err < -MZ0380_MATCH_DEADBAND_FRAMES) {
+		pcm->match_frames++;
+		dev->audio_match_repeated++;
+		return 1;
+	}
+	return 0;
+}
+
 void mz0380_audio_push(struct mz0380_dev *dev, const void *data, size_t len)
 {
 	struct mz0380_pcm *pcm = READ_ONCE(dev->snd_pcm);
@@ -204,6 +285,8 @@ void mz0380_audio_push(struct mz0380_dev *dev, const void *data, size_t len)
 	unsigned long flags;
 	bool elapsed = false;
 	const u8 *src = data;
+	size_t frame;
+	int adj;
 	u8 *dst;
 
 	if (!pcm) {
@@ -228,18 +311,16 @@ void mz0380_audio_push(struct mz0380_dev *dev, const void *data, size_t len)
 		spin_unlock_irqrestore(&pcm->lock, flags);
 		return;
 	}
-	dev->audio_alsa_bytes += len;
 	dst = ss->runtime->dma_area;
-	while (len) {
-		size_t chunk = min_t(size_t, len,
-				     pcm->buffer_bytes - pcm->hw_ptr);
-
-		memcpy(dst + pcm->hw_ptr, src, chunk);
-		src += chunk;
-		len -= chunk;
-		pcm->hw_ptr = (pcm->hw_ptr + chunk) % pcm->buffer_bytes;
-		pcm->period_pos += chunk;
-	}
+	frame = frames_to_bytes(ss->runtime, 1);
+	len -= len % frame;		/* whole frames only */
+	adj = mz0380_pcm_match(pcm, dev, ss->runtime, len / frame);
+	if (adj < 0)
+		len -= frame;
+	dev->audio_alsa_bytes += len;
+	mz0380_pcm_copy(pcm, dst, src, len);
+	if (adj > 0 && len)
+		mz0380_pcm_copy(pcm, dst, src + len - frame, frame);
 	if (pcm->period_pos >= pcm->period_bytes) {
 		pcm->period_pos %= pcm->period_bytes;
 		elapsed = true;

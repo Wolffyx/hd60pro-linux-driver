@@ -375,6 +375,10 @@ struct mz0380_dev {
 	u64 audio_overrun;
 	u64 audio_bad_token;
 	u64 audio_fifo_drops;
+	/* M262: standard rate nearest the measured one; 0 until measured */
+	unsigned int audio_detected_rate;
+	u64 audio_match_dropped;	/* audio_rate_match corrections */
+	u64 audio_match_repeated;
 	u32 audio_max_extent;
 	u32 audio_last_event;
 	u32 audio_last_token;
@@ -423,6 +427,8 @@ extern bool mz0380_aic_every_frame;
 extern unsigned int mz0380_aic_channels;
 extern unsigned int mz0380_aic_bits;
 extern unsigned int mz0380_aic_freq;
+extern unsigned int mz0380_audio_rate;
+extern bool mz0380_audio_rate_match;
 extern unsigned int mz0380_aic_period_frames;
 extern unsigned int mz0380_aic_periods;
 extern unsigned int mz0380_aic_int_mode;
@@ -586,6 +592,9 @@ int mz0380_mst3367_watch(struct mz0380_dev *dev, unsigned int secs);
 int mz0380_mst3367_reload_edid(struct mz0380_dev *dev);
 int mz0380_mst3367_hpd_pulse(struct mz0380_dev *dev, unsigned int count,
 			     unsigned int gap_ms);
+
+/* M262: delivered audio rate in mHz on the host clock; 0 until measurable. */
+u64 mz0380_audio_measured_mhz(struct mz0380_dev *dev);
 
 /* ---- ALSA (mz0380-audio.c) ---------------------------------------------- */
 

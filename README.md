@@ -271,9 +271,14 @@ None are needed. `modinfo mz0380` lists them all; the ones worth knowing:
 | `raw_full_range` | 0 | label uncompressed formats full-range (0-255) |
 | `dma_iova_base` | 0x100000000 | where the 4 GiB-aligned DMA windows go, if that range is taken |
 | `enable_audio` | 1 | register the HDMI audio capture device; 0 = video only |
+| `audio_rate` | 0 | rate the audio device offers: 0 = what the source was measured sending (48000 until measured), or a fixed rate; read at each capture open |
+| `audio_rate_match` | 0 | 1 = hold audio to the host clock so it cannot drift from video in long sessions; changeable at runtime |
 | `enable_video` | 1 | 0 brings the card up without a video node |
 
 Set them in `/etc/modprobe.d/mz0380.conf` (installed with commented examples).
+`audio_rate` and `audio_rate_match` can also be changed while loaded, through
+`/sys/module/mz0380/parameters/`: `audio_rate_match` at once, `audio_rate` at
+the next audio capture open.
 
 ## Troubleshooting
 
@@ -313,10 +318,25 @@ application; a module reload is not needed.
 the card delivers audio on the source's clock, which is never exactly the
 48 kHz the ALSA device declares, and an application reading the ALSA device
 directly (OBS "Audio Capture Device (ALSA)") lets the difference build up.
-Capture it through PipeWire instead - in OBS, an "Audio Input Capture
-(PulseAudio)" source with the card selected - which resamples it to its own
-clock. After a few minutes of capture, the `audio rate` line in
-`/proc/mz0380-state` shows how far the card runs from 48 kHz.
+Two fixes, either is enough:
+
+- `echo 1 | sudo tee /sys/module/mz0380/parameters/audio_rate_match` (takes
+  effect at once; `options mz0380 audio_rate_match=1` to keep it). The driver
+  then holds audio to the host clock by
+  dropping or repeating one sample frame now and then (at most 1 in 1024),
+  which works for any application.
+- Capture it through PipeWire - in OBS, an "Audio Input Capture (PulseAudio)"
+  source with the card selected - which resamples it to its own clock.
+
+After a few minutes of capture, the `audio rate` line in `/proc/mz0380-state`
+shows how far the card runs from its nominal rate, the source rate it
+detected, and how many frames `audio_rate_match` has dropped or repeated.
+
+**Audio plays too fast or too slow** (wrong pitch) - the source sends 44.1 or
+32 kHz. The driver measures it (`audio: the source sends 44100 Hz` in dmesg)
+and, with the default `audio_rate=0`, offers that rate at the next capture
+open: remove and re-add the audio source. `audio_rate=48000` (or any rate)
+forces one instead.
 
 **Wrong colours** (green/magenta cast) after the source switched modes -
 `echo csc | sudo tee /proc/mz0380-hdmi` re-reads the source colour space.
