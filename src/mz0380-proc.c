@@ -141,6 +141,8 @@ static void mz0380_state_delivery(struct seq_file *m, struct mz0380_dev *dev)
 /* M246: the audio window. */
 static void mz0380_state_audio(struct seq_file *m, struct mz0380_dev *dev)
 {
+	u64 mhz;
+
 	if (!dev->audio_capable)
 		return;
 	seq_printf(m, "  audio      : %llu events, %llu slots, %llu bytes, %llu empty, %llu overrun, %llu bad token, %llu fifo drops, max extent %u, slots seen 0x%x, last event %08x token %08x (M246)\n",
@@ -161,6 +163,25 @@ static void mz0380_state_audio(struct seq_file *m, struct mz0380_dev *dev)
 		   (unsigned long long)div_u64(dev->audio_last_ns -
 					       dev->audio_first_ns,
 					       NSEC_PER_MSEC));
+	/* M262: why audio can drift from video over a long session (#32) */
+	mhz = mz0380_audio_measured_mhz(dev);
+	if (mhz) {
+		s64 diff = (s64)mhz - (s64)mz0380_aic_freq * 1000;
+
+		seq_printf(m, "  audio rate : %llu.%03llu Hz over %llu s, nominal %u Hz, %+lld ppm; source rate %u Hz; ALSA offers %u Hz (audio_rate=%u); rate match %s, %llu dropped, %llu repeated (M262)\n",
+			   div_u64(mhz, 1000), mhz % 1000,
+			   div_u64(dev->audio_last_ns - dev->audio_first_ns,
+				   NSEC_PER_SEC),
+			   mz0380_aic_freq,
+			   mz0380_aic_freq ?
+			   div64_s64(diff * 1000, mz0380_aic_freq) : 0,
+			   dev->audio_detected_rate,
+			   mz0380_audio_rate ?: dev->audio_detected_rate ?:
+			   mz0380_aic_freq, mz0380_audio_rate,
+			   mz0380_audio_rate_match ? "on" : "off",
+			   (unsigned long long)dev->audio_match_dropped,
+			   (unsigned long long)dev->audio_match_repeated);
+	}
 	seq_printf(m, "  audio pcm  : %u opens, %u prepares, %u starts, %u stops, %u closes; refused %llu while closed, %llu while open but not started (M246)\n",
 		   dev->audio_alsa_opens, dev->audio_alsa_prepares,
 		   dev->audio_alsa_starts, dev->audio_alsa_stops,

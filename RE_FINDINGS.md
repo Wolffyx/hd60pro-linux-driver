@@ -16295,3 +16295,46 @@ monitor on HDMI OUT.
 
 Not tested: 1080p50 and 720p60 on HDMI OUT, and the M85/M247 scripts with
 `enable_passthrough=1`. The default stays 0 until those have run.
+
+## M262 (static, 2026-12-13): measured audio rate, for the long-session drift
+
+Issue #32: audio drifts behind video in OBS after 30-60 min; removing and
+re-adding the audio source resets it, and the reporter says the Windows driver
+does the same. The video side cannot drift: every buffer is stamped with the
+host's monotonic clock on arrival. The audio side is a ring that declares
+exactly `aic_freq` (48 kHz) but is filled at whatever rate the card delivers,
+which follows the source's clock. Any difference accumulates in an application
+that trusts the declared rate.
+
+`/proc/mz0380-state` now has an `audio rate` line: bytes delivered over the
+host-clock span of the slot events (N events span N-1 slots, so one average
+slot is left out), against the nominal rate, in ppm. 0.1% (1000 ppm) is ~1.8 s
+per 30 min.
+
+Settings, both runtime-changeable (`/sys/module/mz0380/parameters`):
+
+- `audio_rate_match` (default 0): `mz0380_audio_push()` holds delivered frames
+  to `rate x host time` since the first slot. Past a 1536-frame deadband (one
+  slot is 1024 frames, so less would chase arrival jitter) it drops or repeats
+  one frame per slot - at most ~977 ppm of correction; past 16x the deadband
+  (a stall, a source change) it re-anchors instead. Simulated: exact 48 kHz
+  makes no corrections (error peaks ~1040 frames from jitter alone); +/-208 ppm
+  holds the error under ~1600 frames over 30 min; a 3 s stall re-anchors once.
+- `audio_rate` (default 0 = auto): the ALSA device offers the standard rate
+  (32k ... 192k) within 1% of the measured one, once 3 s are measured; the
+  detection is kept across stream restarts and logged when it changes. Until
+  then, `aic_freq`. Whether the card ever delivers anything but 48 kHz -
+  i.e. whether its I2S follows the source or resamples - is unmeasured: a 44.1
+  kHz source over the GPU loop answers it. If it always reads 48000, auto is a
+  no-op.
+
+A web search on the Windows driver's drift found the same workarounds
+(OBS forum and r/ElgatoGaming): re-adding the source resets it, and a 44.1 vs
+48 kHz mismatch was Elgato support's suggestion for related stutter.
+
+PipeWire also avoids it without the driver's help: it resamples a non-driver
+ALSA source to the graph clock, so OBS through a PulseAudio/PipeWire source
+should hold sync (README Troubleshooting).
+Unverified on hardware: rate match and auto rate need a long OBS run and a
+44.1 kHz source; the reporter's `audio rate` after 30 min says how far off the
+card runs.
