@@ -141,6 +141,8 @@ static void mz0380_state_delivery(struct seq_file *m, struct mz0380_dev *dev)
 /* M246: the audio window. */
 static void mz0380_state_audio(struct seq_file *m, struct mz0380_dev *dev)
 {
+	u64 mhz;
+
 	if (!dev->audio_capable)
 		return;
 	seq_printf(m, "  audio      : %llu events, %llu slots, %llu bytes, %llu empty, %llu overrun, %llu bad token, %llu fifo drops, max extent %u, slots seen 0x%x, last event %08x token %08x (M246)\n",
@@ -161,6 +163,25 @@ static void mz0380_state_audio(struct seq_file *m, struct mz0380_dev *dev)
 		   (unsigned long long)div_u64(dev->audio_last_ns -
 					       dev->audio_first_ns,
 					       NSEC_PER_MSEC));
+	/* M262: why audio can drift from video over a long session (#32) */
+	mhz = mz0380_audio_measured_mhz(dev);
+	if (mhz) {
+		s64 diff = (s64)mhz - (s64)mz0380_aic_freq * 1000;
+
+		seq_printf(m, "  audio rate : %llu.%03llu Hz over %llu s, nominal %u Hz, %+lld ppm; source rate %u Hz; ALSA offers %u Hz (audio_rate=%u); rate match %s, %llu dropped, %llu repeated (M262)\n",
+			   div_u64(mhz, 1000), mhz % 1000,
+			   div_u64(dev->audio_last_ns - dev->audio_first_ns,
+				   NSEC_PER_SEC),
+			   mz0380_aic_freq,
+			   mz0380_aic_freq ?
+			   div64_s64(diff * 1000, mz0380_aic_freq) : 0,
+			   dev->audio_detected_rate,
+			   mz0380_audio_rate ?: dev->audio_detected_rate ?:
+			   mz0380_aic_freq, mz0380_audio_rate,
+			   mz0380_audio_rate_match ? "on" : "off",
+			   (unsigned long long)dev->audio_match_dropped,
+			   (unsigned long long)dev->audio_match_repeated);
+	}
 	seq_printf(m, "  audio pcm  : %u opens, %u prepares, %u starts, %u stops, %u closes; refused %llu while closed, %llu while open but not started (M246)\n",
 		   dev->audio_alsa_opens, dev->audio_alsa_prepares,
 		   dev->audio_alsa_starts, dev->audio_alsa_stops,
@@ -210,6 +231,14 @@ static void mz0380_state_receiver(struct seq_file *m, struct mz0380_dev *dev)
 		seq_printf(m, "  recovery  : %s, last card frame %ums ago\n",
 			   READ_ONCE(dev->signal_recovering) ? "active" : "idle",
 			   jiffies_to_msecs(jiffies - last));
+	if (mz0380_enable_passthrough)
+		seq_printf(m, "  hdmi out  : %s, VIC %u, %s, audio %s, HPD %u RxSen %u VidStable %u (M261)\n",
+			   dev->it66121_on ? "on" : "off", dev->it66121_vic,
+			   dev->it66121_mode ? "yuv422" : "rgb",
+			   dev->it66121_audio_off ? "off" : "on",
+			   !!(dev->it66121_status & MZ0380_IT66121_SYS_HPD),
+			   !!(dev->it66121_status & MZ0380_IT66121_SYS_RXSEN),
+			   !!(dev->it66121_status & MZ0380_IT66121_SYS_VIDSTABLE));
 }
 
 static int mz0380_proc_state_show(struct seq_file *m, void *v)
@@ -289,6 +318,8 @@ static const struct {
 	  "hpd [n] [gap_ms] pulse hot-plug n times (default 5 x 4000 ms)" },
 	{ "edid", mz0380_hdmi_edid,
 	  "edid             re-push the EDID and re-pulse hot-plug" },
+	{ "tx", mz0380_it66121_cmd,
+	  "tx [status|on|off|mode rgb|mode yuv422|audio on|audio off]  HDMI OUT (enable_passthrough=1)" },
 };
 
 static int mz0380_proc_hdmi_show(struct seq_file *m, void *v)

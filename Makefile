@@ -20,6 +20,7 @@ mz0380-objs := \
 	src/mz0380-mst3367.o \
 	src/mz0380-mst3367-signal.o \
 	src/mz0380-mst3367-debug.o \
+	src/mz0380-it66121.o \
 	src/mz0380-dma.o \
 	src/mz0380-dma-stream.o \
 	src/mz0380-dma-drain.o \
@@ -64,7 +65,7 @@ endif
 .PHONY: all all-kernels kernels kcheck clean objclean distclean fw-install \
         load unload tarball list install uninstall dkms-install dkms-uninstall
 
-TARFILES = Makefile dkms.conf mz0380.modprobe.conf COPYING *.md *.sh src scripts
+TARFILES = Makefile dkms.conf mz0380.modprobe.conf mz0380.alsa.conf COPYING *.md *.sh src scripts
 
 #
 # Which kernel to build against.
@@ -267,6 +268,7 @@ VERSION      = $(shell sed -n 's/^\#define MZ0380_VERSION[[:space:]]*"\(.*\)"$$/
 endif
 MODDIR       = /lib/modules/$(KVER)/kernel/drivers/media/pci/mz0380
 MODPROBE_DIR = /etc/modprobe.d
+ALSA_CONF    = /etc/alsa/conf.d/50-mz0380.conf
 DKMS_SRC     = /usr/src/mz0380-$(VERSION)
 
 install:
@@ -277,6 +279,7 @@ install:
 	install -m 644 mz0380.ko $(DESTDIR)$(MODDIR)/
 	install -d $(DESTDIR)$(MODPROBE_DIR)
 	install -m 644 mz0380.modprobe.conf $(DESTDIR)$(MODPROBE_DIR)/mz0380.conf
+	install -D -m 644 mz0380.alsa.conf $(DESTDIR)$(ALSA_CONF)
 	@[ -n "$(DESTDIR)" ] || depmod -a $(KVER)
 	@echo
 	@echo "installed for kernel $(KVER). It loads by itself when the card is"
@@ -286,6 +289,7 @@ install:
 uninstall:
 	rm -f $(DESTDIR)$(MODDIR)/mz0380.ko
 	rm -f $(DESTDIR)$(MODPROBE_DIR)/mz0380.conf
+	rm -f $(DESTDIR)$(ALSA_CONF)
 	-rmdir $(DESTDIR)$(MODDIR) 2>/dev/null
 	@[ -n "$(DESTDIR)" ] || depmod -a $(KVER)
 	@echo "uninstalled from kernel $(KVER)."
@@ -307,6 +311,7 @@ dkms-install: dkms.conf
 	dkms install -m mz0380 -v $(VERSION)
 	install -d $(MODPROBE_DIR)
 	install -m 644 mz0380.modprobe.conf $(MODPROBE_DIR)/mz0380.conf
+	install -D -m 644 mz0380.alsa.conf $(ALSA_CONF)
 	@echo
 	@echo "DKMS install complete; the module rebuilds on kernel upgrades."
 	@echo "Load it now with:  sudo modprobe mz0380"
@@ -315,4 +320,5 @@ dkms-uninstall:
 	-dkms remove -m mz0380 -v $(VERSION) --all
 	rm -rf $(DKMS_SRC)
 	rm -f $(MODPROBE_DIR)/mz0380.conf
+	rm -f $(ALSA_CONF)
 	@echo "DKMS package removed."

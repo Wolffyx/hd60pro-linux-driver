@@ -270,6 +270,7 @@ mst3367_commit_digital_output(struct mz0380_dev *dev,
 	if (!ret && !clear_ret) {
 		dev->mst_committed = *timings;
 		dev->mst_committed_valid = true;
+		mz0380_it66121_queue(dev);
 	}
 	return ret ? ret : clear_ret;
 }

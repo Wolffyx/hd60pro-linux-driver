@@ -50,6 +50,11 @@ in
       (config.boot.kernelPackages.callPackage ./package.nix { })
     ];
 
+    # front: PCM for the card, which OBS's ALSA source needs to list it.
+    environment.etc."alsa/conf.d/50-mz0380.conf" = lib.mkIf cfg.enableAudio {
+      source = ../mz0380.alsa.conf;
+    };
+
     boot.extraModprobeConfig = lib.mkIf (params != { }) ''
       options mz0380 ${optionsLine}
     '';

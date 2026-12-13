@@ -67,6 +67,12 @@ module_param_named(enable_audio, mz0380_enable_audio, bool, 0444);
 MODULE_PARM_DESC(enable_audio,
 		 "register an ALSA capture device for HDMI audio (default 1; 0 = video only)");
 
+/* M261: off until HDMI OUT has been through the release-gate run. */
+bool mz0380_enable_passthrough;
+module_param_named(enable_passthrough, mz0380_enable_passthrough, bool, 0444);
+MODULE_PARM_DESC(enable_passthrough,
+		 "drive the HDMI OUT port (IT66121 transmitter) with the captured source (default 0; experimental)");
+
 /* SET_AIC_PARAMS (op 0x2a). Audio is the only user of the non-default values. */
 bool mz0380_aic_every_frame;
 module_param_named(aic_every_frame, mz0380_aic_every_frame, bool, 0644);
@@ -84,6 +90,21 @@ MODULE_PARM_DESC(aic_bits, "SET_AIC sample width in bits (default 16)");
 unsigned int mz0380_aic_freq = 48000;
 module_param_named(aic_freq, mz0380_aic_freq, uint, 0644);
 MODULE_PARM_DESC(aic_freq, "SET_AIC sample rate in Hz (default 48000)");
+
+/*
+ * M262: what the ALSA device declares, and whether its delivery is held to the
+ * host clock. Both are read at the next capture open / the next slot, so they
+ * can be changed under /sys/module/mz0380/parameters without a reload.
+ */
+unsigned int mz0380_audio_rate;
+module_param_named(audio_rate, mz0380_audio_rate, uint, 0644);
+MODULE_PARM_DESC(audio_rate,
+		 "sample rate the ALSA device offers: 0 = the rate measured from the source (default; aic_freq until one is measured), or a fixed rate in Hz. Read at the next capture open");
+
+bool mz0380_audio_rate_match;
+module_param_named(audio_rate_match, mz0380_audio_rate_match, bool, 0644);
+MODULE_PARM_DESC(audio_rate_match,
+		 "hold ALSA audio to the host clock by dropping or repeating one sample frame now and then, so it cannot drift from video over long sessions (default 0)");
 
 unsigned int mz0380_aic_period_frames = 256;
 module_param_named(aic_period_frames, mz0380_aic_period_frames, uint, 0644);

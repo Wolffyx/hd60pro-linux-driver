@@ -355,6 +355,15 @@ struct mz0380_dev {
 	u16 mst_unsupported_htotal;
 	u16 mst_unsupported_vtotal;
 
+	/* HDMI OUT: the IT66121 transmitter (M261, PR #31) */
+	struct work_struct it66121_work;
+	bool it66121_inited;
+	bool it66121_on;
+	bool it66121_audio_off;
+	u8 it66121_mode;		/* 0 rgb, 1 yuv422 */
+	u8 it66121_vic;
+	u8 it66121_status;		/* last 0x0e read */
+
 	/* ALSA (M246) */
 	struct snd_card *snd_card;
 	void *snd_pcm;
@@ -375,6 +384,10 @@ struct mz0380_dev {
 	u64 audio_overrun;
 	u64 audio_bad_token;
 	u64 audio_fifo_drops;
+	/* M262: standard rate nearest the measured one; 0 until measured */
+	unsigned int audio_detected_rate;
+	u64 audio_match_dropped;	/* audio_rate_match corrections */
+	u64 audio_match_repeated;
 	u32 audio_max_extent;
 	u32 audio_last_event;
 	u32 audio_last_token;
@@ -398,6 +411,7 @@ struct mz0380_dev {
 
 extern bool mz0380_enable_video;
 extern bool mz0380_enable_audio;
+extern bool mz0380_enable_passthrough;
 extern bool mz0380_raw_deliver;
 extern bool mz0380_persistent_h264;
 extern bool mz0380_stream_without_signal;
@@ -423,6 +437,8 @@ extern bool mz0380_aic_every_frame;
 extern unsigned int mz0380_aic_channels;
 extern unsigned int mz0380_aic_bits;
 extern unsigned int mz0380_aic_freq;
+extern unsigned int mz0380_audio_rate;
+extern bool mz0380_audio_rate_match;
 extern unsigned int mz0380_aic_period_frames;
 extern unsigned int mz0380_aic_periods;
 extern unsigned int mz0380_aic_int_mode;
@@ -586,6 +602,21 @@ int mz0380_mst3367_watch(struct mz0380_dev *dev, unsigned int secs);
 int mz0380_mst3367_reload_edid(struct mz0380_dev *dev);
 int mz0380_mst3367_hpd_pulse(struct mz0380_dev *dev, unsigned int count,
 			     unsigned int gap_ms);
+
+/* M262: delivered audio rate in mHz on the host clock; 0 until measurable. */
+u64 mz0380_audio_measured_mhz(struct mz0380_dev *dev);
+
+/* ---- HDMI OUT, IT66121 transmitter (mz0380-it66121.c) ------------------ */
+
+#define MZ0380_IT66121_SYS_HPD		BIT(6)
+#define MZ0380_IT66121_SYS_RXSEN	BIT(5)
+#define MZ0380_IT66121_SYS_VIDSTABLE	BIT(4)
+
+void mz0380_it66121_init(struct mz0380_dev *dev);
+void mz0380_it66121_queue(struct mz0380_dev *dev);
+void mz0380_it66121_stop(struct mz0380_dev *dev);
+void mz0380_it66121_resume(struct mz0380_dev *dev);
+int mz0380_it66121_cmd(struct mz0380_dev *dev, const char *args);
 
 /* ---- ALSA (mz0380-audio.c) ---------------------------------------------- */
 
