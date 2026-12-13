@@ -16235,7 +16235,7 @@ overrun, no IOMMU faults; spawns this power cycle: 5.
 With this, every audio property M257 listed is verified: content, byte order,
 48 kHz rate, independent stereo, and left/right order.
 
-## M261 (static, 2026-12-13): HDMI OUT passthrough through the IT66121
+## M261 (static + hardware, 2026-12-13): HDMI OUT passthrough through the IT66121
 
 Contributed by IngeniiImperator in PR #31 and reworked for merge. The chip at
 I2C 0x98 - the one earlier notes called "fitted but never written" - is an
@@ -16274,6 +16274,24 @@ Changes from the PR, all from its review:
 - 48 kHz is still hard-coded in N and the channel status (noted in the code
   and README).
 
-Not run on our card yet. Gate before the default flips: a power-cycled M85
-smoke test and M247 verify with `enable_passthrough=1` (capture must stay clean
-in YU12 and H.264), plus HDMI OUT into a monitor at 1080p60, 1080p50 and 720p60.
+Hardware run on our card (`1cfa:0006`, firmware 1.11), 2026-12-13, not
+power-cycled first. Source: a phone through an HDMI adapter at 1080p60; a
+monitor on HDMI OUT.
+
+- `enable_passthrough=1`: load printed `IT66121 rev 1 at 0x98` and `HDMI OUT:
+  on, 1920x1080p VIC 16, rgb, audio on (HPD 1 RxSen 1 VidStable 1)`. Picture
+  and audio on the monitor, no visible delay (the IT66121 sits on the
+  MST3367 output bus; nothing crosses PCIe).
+- With it on: raw I420 capture (ffplay, ~45 s, A-V -0.016) and H.264 capture
+  (~34 s, A-V -0.008) clean, 2 spawns. Unload clean.
+- M85 smoke test clean (incl. the M259 audio unbind) and M247 verify
+  (`BASELINE=none`) with no `!!`: compliance 48/48 with and without a
+  source, 300 raw frames 0 dropped, NO SIGNAL across unplug. Both scripts
+  load with the defaults, so passthrough was off for them.
+- A `tx status` ~4 min after load read SYS_STATUS 0x0e = 0x1c: HPD 0 RxSen 0
+  VidStable 1, while the `hdmi out` line in `/proc/mz0380-state` (a snapshot
+  from setup) still said HPD 1. Most likely the monitor had gone to standby;
+  unconfirmed.
+
+Not tested: 1080p50 and 720p60 on HDMI OUT, and the M85/M247 scripts with
+`enable_passthrough=1`. The default stays 0 until those have run.
