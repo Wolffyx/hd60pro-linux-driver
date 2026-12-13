@@ -16234,3 +16234,41 @@ overrun, no IOMMU faults; spawns this power cycle: 5.
 
 With this, every audio property M257 listed is verified: content, byte order,
 48 kHz rate, independent stereo, and left/right order.
+
+## M263 (static, 2026-12-13): 1080i could never match; 576p50 added
+
+Issue #16: 1080i from an original Xbox (UnleashX) is not captured. It cannot
+have been, on any source: M64 established that the receiver reports vtotal as
+FRAME lines (1125) while vperiod times fields, and the measurement flags a
+sample interlaced exactly when lines-per-period is near vtotal/2 - but the
+1080i rows (M56, extended from CEA rates, never measured) held FIELD totals
+(555-570). A sample flagged interlaced has vtotal ~1125, so no row could take
+it, and the source was logged "not supported".
+
+- The 1080i rows now hold frame totals (1120-1130).
+- No interlaced source has been measured on this card. In case the receiver
+  counts fields after all, `mst3367_in_range()` also accepts an interlaced row
+  whose doubled vtotal fits, from a sample the geometry calls progressive (a
+  field-counted vtotal makes lines == vtotal). The line and field rates alone
+  single these rows out.
+- 576p50 added (720x576, 864x625 at 27 MHz, the 480p row's clock domain), and
+  advertised.
+
+`scripts/mz0380-m263-mode-match-check.py` replays the matcher against the
+counters each mode should produce (both 1080i readings, the progressive
+neighbours, 640x480 still rejected).
+
+Not done, and why:
+
+- **480i/576i** (PS2). HDMI carries them pixel-repeated, 1440 samples a line;
+  whether the MST3367 drops the repeats before the SoC is unknown, and the VIC
+  has never been fed SD interlaced. A wrong input geometry costs an encoder
+  spawn at best and a wedge at worst. Needs the PS2's "not supported" log line
+  and one traced capture first.
+- **480p from the original Xbox** while a Wii works. The Wii is textbook
+  858x525; the Xbox (through an HDMI adapter) is outside the 480p row in some
+  counter, and only its log line says which - 640x480 timing (htotal ~800)
+  is the likeliest.
+- 1080i, 720p, 576p and 480p capture are still untested on hardware; the
+  interlaced picture is labelled V4L2_FIELD_INTERLACED (M172) but its field
+  order has never been looked at.

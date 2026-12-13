@@ -40,6 +40,9 @@ static const struct mst3367_mode mst3367_modes[] = {
 	 *                          hper_min hper_max vper_min vper_max il  */
 	{ V4L2_DV_BT_CEA_720X480P59_94,  845,  865,  520,  525,
 					 310,  320,  595,  605, false },
+	/* M263: from the CEA line/frame rates, the 480p row's clock domain */
+	{ V4L2_DV_BT_CEA_720X576P50,     850,  880,  620,  630,
+					 305,  320,  490,  510, false },
 	{ V4L2_DV_BT_CEA_1280X720P30,   2300, 2500,  745,  755,
 					 215,  235,  290,  310, false },
 	{ V4L2_DV_BT_CEA_1280X720P50,   2965, 2985,  745,  755,
@@ -55,10 +58,15 @@ static const struct mst3367_mode mst3367_modes[] = {
 					 270,  290,  240,  254, false },
 	{ V4L2_DV_BT_CEA_1920X1080P30,  2295, 3305, 1120, 1130,
 					 330,  345,  290,  310, false },
-	/* Interlaced totals count fields; I60 also represents 59.94 Hz. */
-	{ V4L2_DV_BT_CEA_1920X1080I50,  3950, 3970,  555,  570,
+	/*
+	 * Interlaced rows hold FRAME totals - M64: the receiver counts the
+	 * frame (1125) while vperiod times fields. Until M263 these rows held
+	 * field totals (555-570), which a sample flagged interlaced can never
+	 * have, so 1080i was always "not supported". I60 also covers 59.94 Hz.
+	 */
+	{ V4L2_DV_BT_CEA_1920X1080I50,  3950, 3970, 1120, 1130,
 					 270,  290,  490,  510, true  },
-	{ V4L2_DV_BT_CEA_1920X1080I60,  3290, 3310,  555,  570,
+	{ V4L2_DV_BT_CEA_1920X1080I60,  3290, 3310, 1120, 1130,
 					 330,  345,  590,  610, true  },
 	{ V4L2_DV_BT_CEA_1920X1080P50,  3950, 3970, 1120, 1130,
 					 550,  570,  480,  520, false },
@@ -69,11 +77,20 @@ static const struct mst3367_mode mst3367_modes[] = {
 static bool mst3367_in_range(const struct mst3367_mode *e, u16 htotal,
 			     u16 vtotal, u16 hperiod, u16 vperiod, bool il)
 {
-	return htotal  >= e->htotal_min  && htotal  <= e->htotal_max &&
-	       vtotal  >= e->vtotal_min  && vtotal  <= e->vtotal_max &&
-	       hperiod >= e->hperiod_min && hperiod <= e->hperiod_max &&
-	       vperiod >= e->vperiod_min && vperiod <= e->vperiod_max &&
-	       il == e->interlaced;
+	if (htotal  < e->htotal_min  || htotal  > e->htotal_max ||
+	    hperiod < e->hperiod_min || hperiod > e->hperiod_max ||
+	    vperiod < e->vperiod_min || vperiod > e->vperiod_max)
+		return false;
+	if (vtotal >= e->vtotal_min && vtotal <= e->vtotal_max)
+		return il == e->interlaced;
+	/*
+	 * M263: no interlaced source has been measured on this card. Should
+	 * the receiver count fields after all (562), the geometry calls the
+	 * sample progressive - accept that too; the line and field rates alone
+	 * single these rows out.
+	 */
+	return e->interlaced && !il &&
+	       vtotal * 2 + 1 >= e->vtotal_min && vtotal * 2 <= e->vtotal_max;
 }
 
 /*
@@ -547,7 +564,7 @@ static void mst3367_log_unsupported(struct mz0380_dev *dev,
 	dev->mst_unsupported_htotal = m->htotal;
 	dev->mst_unsupported_vtotal = m->vtotal;
 	dev_warn(&dev->pci->dev,
-		 "HDMI source mode is not supported (htot=%u vtot=%u hper=%u vper=%u lines=%u %s, R55=0x%02x); set the source to 1080p/1080i/720p/480p - and please report it\n",
+		 "HDMI source mode is not supported (htot=%u vtot=%u hper=%u vper=%u lines=%u %s, R55=0x%02x); set the source to 1080p/1080i/720p/576p/480p - and please report it\n",
 		 m->htotal, m->vtotal, m->hperiod, m->vperiod, m->lines,
 		 m->interlaced ? "interlaced" : "progressive", m->detect);
 }
