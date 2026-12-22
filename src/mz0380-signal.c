@@ -424,6 +424,77 @@ static unsigned long mz0380_signal_silent(struct mz0380_dev *dev,
 	return MZ0380_HOTPLUG_RETRY_MS;
 }
 
+/* Within 2%: 24 and 25 Hz are 4% apart. */
+static bool mz0380_rate_is(u32 mfps, u32 fps)
+{
+	return abs((int)mfps - (int)fps * 1000) <= (int)fps * 20;
+}
+
+/*
+ * M264 (#9): a source can change its frame rate without dropping the link, and
+ * nothing touches the receiver while frames arrive (M74). The card raises one
+ * event per source frame (M256), so count those: two windows in a row at
+ * another rate of the same size is a hint, no more - the card also skips
+ * frames, and a 60 Hz phone was once counted at 50. The receiver's own
+ * vertical rate, three register reads, decides. Only what is reported changes.
+ * pipeline_source_* stays what the encoder was started for, and
+ * frames keep flowing through it, so this costs no spawn.
+ */
+static void mz0380_signal_track_rate(struct mz0380_dev *dev)
+{
+	const struct v4l2_dv_timings *cur = &dev->detected_timings, *t = NULL;
+	u32 events = atomic_read(&dev->irq_video_count);
+	u32 count = events - dev->rate_window_events;
+	u64 now = ktime_get_ns();
+	u64 ms = div_u64(now - dev->rate_window_ns, NSEC_PER_MSEC);
+	bool first = !dev->rate_window_ns;
+	u32 mfps, measured, fps = 0;
+	unsigned int i;
+
+	if (!first && ms < MZ0380_RATE_WINDOW_MS)
+		return;
+	dev->rate_window_ns = now;
+	dev->rate_window_events = events;
+	/* A decimated stream says nothing about the source's rate. */
+	if (first || !dev->signal_locked || mz0380_h264_frame_divisor ||
+	    mz0380_post_skip)
+		return;
+
+	mfps = div64_u64((u64)count * 1000000, ms);
+	for (i = 0; i < ARRAY_SIZE(mz0380_supported_timings); i++) {
+		t = &mz0380_supported_timings[i];
+		fps = mz0380_source_fps(t);
+		if (t->bt.width == cur->bt.width &&
+		    t->bt.height == cur->bt.height &&
+		    t->bt.interlaced == cur->bt.interlaced &&
+		    mz0380_rate_is(mfps, fps))
+			break;
+	}
+	if (i == ARRAY_SIZE(mz0380_supported_timings) ||
+	    fps == dev->capture.source_fps) {
+		dev->rate_seen_fps = 0;
+		return;
+	}
+	if (dev->rate_seen_fps != fps) {
+		dev->rate_seen_fps = fps;
+		return;
+	}
+	dev->rate_seen_fps = 0;
+	if (mz0380_mst3367_read_vrate(dev, &measured))
+		return;
+	if (!mz0380_rate_is(measured, fps)) {
+		dev_dbg(&dev->pci->dev,
+			"%u.%03u frame events/s, but the receiver measures %u.%03u Hz\n",
+			mfps / 1000, mfps % 1000, measured / 1000,
+			measured % 1000);
+		return;
+	}
+	dev_info(&dev->pci->dev,
+		 "HDMI source now sends %u frames/s (was %u) with the link up; the encoder started for %u keeps running\n",
+		 fps, dev->capture.source_fps, dev->pipeline_source_fps);
+	mz0380_signal_adopt(dev, t);
+}
+
 /*
  * One receiver monitor step. Returns the delay to the next one, or 0 when
  * streaming ended underneath it.
@@ -446,8 +517,13 @@ static unsigned long mz0380_signal_monitor_step(struct mz0380_dev *dev)
 	 * measurement still gates the switch away from the placeholder.
 	 */
 	if (running && last && !recovering && !pending &&
-	    time_before(jiffies, last + stall))
+	    time_before(jiffies, last + stall)) {
+		mz0380_signal_track_rate(dev);
 		return MZ0380_SIGNAL_MONITOR_MS;
+	}
+	/* Whatever follows is not a steady stream: measure afresh after it. */
+	dev->rate_window_ns = 0;
+	dev->rate_seen_fps = 0;
 
 	ret = mz0380_mst3367_read_lock(dev, &locked, false);
 	if (!READ_ONCE(dev->streaming))
@@ -531,6 +607,8 @@ void mz0380_signal_recovery_start(struct mz0380_dev *dev)
 	dev->signal_recovery_attempts = 0;
 	dev->silent_stamp = 0;
 	dev->pending_measure_stamp = 0;
+	dev->rate_window_ns = 0;
+	dev->rate_seen_fps = 0;
 	dev->follow_timing = false;
 	WRITE_ONCE(dev->h264_waiting_for_idr, true);
 	WRITE_ONCE(dev->last_h264_frame_stamp, jiffies);

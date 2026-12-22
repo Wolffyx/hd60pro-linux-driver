@@ -45,6 +45,9 @@ static const struct mst3367_mode mst3367_modes[] = {
 					 305,  320,  490,  510, false },
 	{ V4L2_DV_BT_CEA_1280X720P30,   2300, 2500,  745,  755,
 					 215,  235,  290,  310, false },
+	/* M264: its true total; the row above matches neither 3300 nor x1.5 */
+	{ V4L2_DV_BT_CEA_1280X720P30,   3290, 3310,  745,  755,
+					 215,  235,  290,  310, false },
 	{ V4L2_DV_BT_CEA_1280X720P50,   2965, 2985,  745,  755,
 					 360,  380,  480,  520, false },
 	{ V4L2_DV_BT_CEA_1280X720P60,   2470, 2480,  745,  755,
@@ -52,7 +55,8 @@ static const struct mst3367_mode mst3367_modes[] = {
 	/* same 720p60 seen in the other clock domain (hdcapm: "Tivo") */
 	{ V4L2_DV_BT_CEA_1280X720P60,   1645, 1655,  745,  755,
 					 445,  455,  595,  605, false },
-	{ V4L2_DV_BT_CEA_1920X1080P24,  4080, 4105, 1120, 1130,
+	/* M264: max was 4105, but the true 2750 scales to 4125 */
+	{ V4L2_DV_BT_CEA_1920X1080P24,  4080, 4135, 1120, 1130,
 					 260,  280,  230,  250, false },
 	{ V4L2_DV_BT_CEA_1920X1080P25,  3950, 3970, 1120, 1130,
 					 270,  290,  240,  254, false },
@@ -133,34 +137,33 @@ static bool mst3367_in_range(const struct mst3367_mode *e, u16 htotal,
 const struct v4l2_dv_timings *
 mst3367_match_mode(const struct mst3367_measured *m, bool *scaled)
 {
-	unsigned int i;
+	/*
+	 * Clock domains to try, as htotal multipliers. Most rows sit in the
+	 * x1.5 domain: x1 (M58) and x1.25 (M79) readings scale up to it. The
+	 * SD rows and the second 720p30 row hold true totals, so deep-colour
+	 * readings scale down to those (M264).
+	 */
+	static const struct {
+		u8 mul, div;
+	} domains[] = { { 1, 1 }, { 3, 2 }, { 6, 5 }, { 4, 5 }, { 2, 3 } };
+	unsigned int d, i;
 
 	if (scaled)
 		*scaled = false;
 
-	for (i = 0; i < ARRAY_SIZE(mst3367_modes); i++)
-		if (mst3367_in_range(&mst3367_modes[i], m->htotal, m->vtotal,
-				     m->hperiod, m->vperiod, m->interlaced))
-			return &mst3367_modes[i].timings;
+	for (d = 0; d < ARRAY_SIZE(domains); d++) {
+		u16 htotal = m->htotal * domains[d].mul / domains[d].div;
 
-	for (i = 0; i < ARRAY_SIZE(mst3367_modes); i++)
-		if (mst3367_in_range(&mst3367_modes[i], m->htotal * 3 / 2,
-				     m->vtotal, m->hperiod,
-				     m->vperiod, m->interlaced)) {
+		for (i = 0; i < ARRAY_SIZE(mst3367_modes); i++) {
+			if (!mst3367_in_range(&mst3367_modes[i], htotal,
+					      m->vtotal, m->hperiod,
+					      m->vperiod, m->interlaced))
+				continue;
 			if (scaled)
-				*scaled = true;
+				*scaled = d > 0;
 			return &mst3367_modes[i].timings;
 		}
-
-	/* M79: 30-bit deep colour reports x1.25; the table is x1.5. */
-	for (i = 0; i < ARRAY_SIZE(mst3367_modes); i++)
-		if (mst3367_in_range(&mst3367_modes[i], m->htotal * 6 / 5,
-				     m->vtotal, m->hperiod,
-				     m->vperiod, m->interlaced)) {
-			if (scaled)
-				*scaled = true;
-			return &mst3367_modes[i].timings;
-		}
+	}
 
 	return NULL;
 }
@@ -534,6 +537,40 @@ int mz0380_mst3367_read_lock(struct mz0380_dev *dev, bool *locked,
 	}
 	mutex_unlock(&mst3367_lock);
 	return ret;
+}
+
+/*
+ * M264: the frame rate the receiver measures now, in mHz. Reads only, so it is
+ * allowed while the encoder runs (M74). The counter times fields (M64).
+ */
+int mz0380_mst3367_read_vrate(struct mz0380_dev *dev, u32 *mfps)
+{
+	u8 detect, hi, lo;
+	u32 raw;
+	int ret;
+
+	if (dev->fw_state != MZ0380_FW_STATE_READY || !dev->mst3367_ready)
+		return -ENODEV;
+
+	mutex_lock(&mst3367_lock);
+	ret = mst_bank(dev, MST3367_BANK0);
+	if (!ret)
+		ret = mst_rd(dev, MST3367_B0_DETECT, &detect);
+	if (!ret)
+		ret = mst_rd(dev, MST3367_B0_VPERIOD_HI, &hi);
+	if (!ret)
+		ret = mst_rd(dev, MST3367_B0_VPERIOD_LO, &lo);
+	mutex_unlock(&mst3367_lock);
+	if (ret)
+		return ret;
+
+	raw = ((u32)(hi & 0x3f) << 8) | lo;
+	if (!mst3367_status_locked(detect) || !raw)
+		return -ENOLCK;
+	*mfps = 125000000u / raw;
+	if (dev->detected_timings.bt.interlaced)
+		*mfps /= 2;
+	return 0;
 }
 
 /* Log a recognised mode once, not on every measurement of it. */

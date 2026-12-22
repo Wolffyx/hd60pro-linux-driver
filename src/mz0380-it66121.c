@@ -549,15 +549,46 @@ static void mz0380_it66121_work_fn(struct work_struct *work)
 			 ret);
 }
 
+/*
+ * M264: with no capture running nothing polls the receiver, so a source
+ * switched on after the module loaded never reached HDMI OUT. One lock-byte
+ * read per interval; a new lock is measured, and its commit queues the setup.
+ *
+ * shortcut: a detached persistent encoder or a mode change that keeps the lock
+ * is not watched; the next capture start picks those up.
+ */
+static void mz0380_it66121_poll_fn(struct work_struct *work)
+{
+	struct mz0380_dev *dev = container_of(to_delayed_work(work),
+					      struct mz0380_dev, it66121_poll);
+	struct v4l2_dv_timings t;
+	bool locked;
+
+	mutex_lock(&dev->lock);
+	if (dev->fw_state == MZ0380_FW_STATE_READY && dev->mst3367_ready &&
+	    !READ_ONCE(dev->streaming) && !READ_ONCE(dev->pipeline_running) &&
+	    !mz0380_signal_idle_lock(dev, &locked) && locked &&
+	    !dev->signal_locked)
+		mz0380_query_signal(dev, &t);
+	mutex_unlock(&dev->lock);
+
+	queue_delayed_work(MZ0380_SYSTEM_WQ, &dev->it66121_poll,
+			   msecs_to_jiffies(MZ0380_PASSTHROUGH_POLL_MS));
+}
+
 void mz0380_it66121_init(struct mz0380_dev *dev)
 {
 	INIT_WORK(&dev->it66121_work, mz0380_it66121_work_fn);
+	INIT_DELAYED_WORK(&dev->it66121_poll, mz0380_it66121_poll_fn);
 }
 
 void mz0380_it66121_queue(struct mz0380_dev *dev)
 {
-	if (mz0380_enable_passthrough)
-		queue_work(MZ0380_SYSTEM_WQ, &dev->it66121_work);
+	if (!mz0380_enable_passthrough)
+		return;
+	queue_work(MZ0380_SYSTEM_WQ, &dev->it66121_work);
+	queue_delayed_work(MZ0380_SYSTEM_WQ, &dev->it66121_poll,
+			   msecs_to_jiffies(MZ0380_PASSTHROUGH_POLL_MS));
 }
 
 /*
@@ -566,6 +597,7 @@ void mz0380_it66121_queue(struct mz0380_dev *dev)
  */
 void mz0380_it66121_stop(struct mz0380_dev *dev)
 {
+	disable_delayed_work_sync(&dev->it66121_poll);
 	disable_work_sync(&dev->it66121_work);
 	if (!dev->it66121_on || dev->fw_state != MZ0380_FW_STATE_READY)
 		return;
@@ -581,6 +613,7 @@ void mz0380_it66121_resume(struct mz0380_dev *dev)
 	dev->it66121_inited = false;
 	dev->it66121_on = false;
 	enable_work(&dev->it66121_work);
+	enable_delayed_work(&dev->it66121_poll);
 }
 
 /* /proc/mz0380-hdmi "tx ..." */

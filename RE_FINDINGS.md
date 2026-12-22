@@ -16376,3 +16376,74 @@ Not done, and why:
 - 1080i, 720p, 576p and 480p capture are still untested on hardware; the
   interlaced picture is labelled V4L2_FIELD_INTERLACED (M172) but its field
   order has never been looked at.
+
+## M264 (static, 2026-12-22): issue sweep - proxied command completion, unreachable modes, resume route
+
+From a pass over every open issue, then a first hardware run (same day, kernel
+7.3.9, a phone at 1080p60): M85 smoke test clean twice; M247 verify
+(`BASELINE=none`) 300 raw frames, 0 dropped, even rhythm, compliance 48/48 with
+and without a source, NO SIGNAL across an unplug, no I2C command failed. Not
+exercised: every new mode, resume, HDMI OUT. The idle `0x48` read matched the
+stream-start one (`80`, RGB), but it did on the unmodified driver too, so #18
+was not reproduced and its fix is not proven.
+
+**I2C results landing in the next read (#18, M16, M133, M254).** ep.ko's
+`pciep_isr` handles opcodes 24-34 by `sysfs_notify()` alone (0x170c -> 0x184c
+-> return): no STATUS and no `msi()`. yuan_ioctrl does the transfer and
+`pwrite()`s its reply; `command_store` (0xa70) copies it into the mailbox and
+only then sets STATUS = 1. So STATUS bit0 is the one completion, and it always
+follows the result. The host also took EVENT bit11 as completion. That bit can
+belong to an earlier command: `msi()` ORs 0x800 into a pending word and, with
+no credit, leaves it for the next event sent. A command that returned on such
+an EVENT left its reply in flight, to land in the next one - which its own
+STATUS = 1 then completed early as well. The late-result sentinel (M16) cannot
+tell that reply from its own. Opcodes 0x18-0x22 now wait for STATUS only.
+That this is what made the idle 0x48 read 0x00 is an inference: check with
+`echo csc > /proc/mz0380-hdmi` on a YCbCr source against the value cached at
+stream start. The code also says the trailing-event wait (~4 ms) can never
+see anything for these opcodes; it is left alone until measured on hardware.
+
+**Modes the table could not match (#16).** Replaying the CEA totals through
+`mst3367_match_mode()`: 1080p24 (2750 x 3/2 = 4125, row max 4105), 720p30
+(3300, row 2300-2500) and 480p/576p in deep colour (x1.25, x1.5 of a row that
+holds true totals) all came out "not supported". Fixed, and
+`scripts/mz0380-m263-mode-match-check.py` now covers every advertised mode at
+24, 30 and 36 bit. 640x480 is still rejected. None of these was captured yet.
+
+**Rate change with the link up (#9).** The monitor counts the card's frame
+events (one per source frame, M256) over 4 s windows; two in a row at another
+rate of the same size make it read the receiver's vertical rate, and only if
+that agrees does the reported rate change. (The first version trusted the
+count: the run above announced 50 frames/s for a 60 Hz phone.) No restart, no spawn, no SOURCE_CHANGE. A reattachment still compares the source
+with what the encoder was started for, as before.
+
+**Resume (#15).** Probe selects VIC route 0 in BAR5; resume did not, though the
+card may have cold-booted. It does now.
+
+**Audio (#32).** The `audio rate` measurement restarts after 500 ms without a
+slot; an unplug used to count as a slow clock and spoil the ppm figure and the
+rate detection. ALSA `sync_stop` waits out a `snd_pcm_period_elapsed()` still
+running when the stream is closed.
+
+**HDMI OUT (#30).** With `enable_passthrough=1` and no capture running, a source
+switched on after load was never noticed. The lock byte is now read every 2 s
+while idle.
+
+**Fragmented slots (#12).** No longer x86-only; one log line per window.
+
+**The card drops from 60 to an even 50 frames/s by itself.** Same phone
+(1080p60, 30-bit: htot 2750), raw capture, one load each:
+
+| driver | card events/s | receiver, during the capture |
+|---|---|---|
+| `dev` (00ecd4a) | 49.9, 50.3 | hper 674, vper 599 (59.9 Hz) |
+| M264 | 59.9, then 52.3 across the change, then 50.1 | 59.952 Hz |
+
+Nothing is dropped by the host (0 dropped, one event per drain, one slot ready
+per scan) and the spacing stays even at ~20 ms, so the card completes frames
+at 50/s while the source stays at 60. M219 saw the same 50 and blamed the
+PCIe x1 Gen1 link; the run that starts at 59.9 on the same link says that is
+at best part of it. M250 (second 25 of its run) blamed a GPU refresh change
+without measuring the receiver; it was probably this. Cause unknown; whether
+H.264-only capture (no raw frames over the link) also falls to 50 is the next
+thing to measure.

@@ -35,6 +35,17 @@ OUT=${OUT:-/tmp/mz0380-m247}
 BASELINE=${BASELINE:-ko/baseline/mz0380.ko}
 PAUSE=${PAUSE:-}
 FRAMES=${FRAMES:-150}
+# Before anything is loaded: a baseline for another kernel only fails at insmod,
+# after this tree's load has already spent an encoder spawn (issue #14).
+case "${1:-}" in fourcc) ;; *)
+	if [ "$BASELINE" != none ]; then
+		have=$(modinfo -F vermagic "$BASELINE" 2>/dev/null | cut -d' ' -f1)
+		[ "$have" = "$(uname -r)" ] || {
+			echo "baseline $BASELINE is for '${have:-nothing: missing}', this kernel is $(uname -r); use BASELINE=none"
+			exit 1
+		}
+	fi ;;
+esac
 mkdir -p "$OUT"
 FOLLOW=
 trap '[ -n "$FOLLOW" ] && kill $FOLLOW 2>/dev/null' EXIT

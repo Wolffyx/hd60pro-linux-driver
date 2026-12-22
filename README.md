@@ -289,7 +289,7 @@ Experimental and off by default. With `options mz0380 enable_passthrough=1`
 programs the card's IT66121 HDMI transmitter whenever the receiver locks to a
 new mode, so whatever is plugged into HDMI IN also shows on HDMI OUT - from
 module load, before any capture application starts, and costing no encoder
-spawn. Capture is unaffected; a transmitter failure is logged and ignored.
+spawn. A source switched on later is picked up within a few seconds. Capture is unaffected; a transmitter failure is logged and ignored.
 
 - Output is RGB by default; `echo 'tx mode yuv422' | sudo tee /proc/mz0380-hdmi`
   sends YCbCr 4:2:2 instead. `tx off`, `tx on`, `tx audio off|on` and

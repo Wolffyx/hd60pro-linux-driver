@@ -65,7 +65,7 @@ void mz0380_card_list(struct mz0380_dev *dev)
  * this board does not have while the MST3367 is receiving HDMI correctly.
  * Select the route explicitly before the receiver is released and HPD rises.
  */
-static void mz0380_select_hdmi_route(struct mz0380_dev *dev)
+void mz0380_select_hdmi_route(struct mz0380_dev *dev)
 {
 	u32 before = mz_cfg_read(dev, MZ0380_REG_PROP_INPUT);
 	u32 want = before & ~MZ0380_PROP_INPUT_MASK;

@@ -140,6 +140,9 @@
 					       * on NAK leaves the payload
 					       * UNTOUCHED (clean NAK detector,
 					       * unlike 0x1a which forces 0)   */
+/* Served by the card's yuan_ioctrl, not ep.ko: STATUS-only completion (M264). */
+#define MZ0380_CMD_PROXY_FIRST          0x18
+#define MZ0380_CMD_PROXY_LAST           0x22
 #define MZ0380_CMD_REG_READ             0x1a
 #define MZ0380_CMD_REG_WRITE            0x1b
 
