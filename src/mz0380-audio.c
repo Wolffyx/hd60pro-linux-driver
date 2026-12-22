@@ -197,6 +197,17 @@ static int mz0380_pcm_trigger(struct snd_pcm_substream *ss, int cmd)
 	return -EINVAL;
 }
 
+/*
+ * M264: a push reports its period after dropping pcm->lock, so one may still
+ * be in snd_pcm_period_elapsed() when the stream has stopped. Wait it out
+ * before ALSA frees the runtime. Not a flush_work(): the device may be gone.
+ */
+static int mz0380_pcm_sync_stop(struct snd_pcm_substream *ss)
+{
+	synchronize_rcu();
+	return 0;
+}
+
 static snd_pcm_uframes_t mz0380_pcm_pointer(struct snd_pcm_substream *ss)
 {
 	struct mz0380_pcm *pcm = to_pcm(ss);
@@ -210,6 +221,7 @@ static const struct snd_pcm_ops mz0380_pcm_ops = {
 	.hw_params = mz0380_pcm_hw_params,
 	.prepare   = mz0380_pcm_prepare,
 	.trigger   = mz0380_pcm_trigger,
+	.sync_stop = mz0380_pcm_sync_stop,
 	.pointer   = mz0380_pcm_pointer,
 };
 
@@ -290,6 +302,7 @@ void mz0380_audio_push(struct mz0380_dev *dev, const void *data, size_t len)
 	int adj;
 	u8 *dst;
 
+	guard(rcu)();	/* see mz0380_pcm_sync_stop() */
 	if (!pcm) {
 		dev->audio_alsa_bails++;
 		dev->audio_alsa_bail_why |= 1;

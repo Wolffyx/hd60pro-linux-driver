@@ -30,10 +30,15 @@ def in_range(e, h, v, hp, vp, il):
     return eil and not il and v * 2 + 1 >= vmin and v * 2 <= vmax
 
 
+doms = src[src.index('domains[] = {'):]
+domains = [tuple(map(int, d)) for d in
+           re.findall(r'\{ (\d+), (\d+) \}', doms[:doms.index(';')])]
+
+
 def match(h, v, hp, vp, il):
-    for scale in (lambda x: x, lambda x: x * 3 // 2, lambda x: x * 6 // 5):
+    for mul, div in domains:
         for e in rows:
-            if in_range(e, scale(h), v, hp, vp, il):
+            if in_range(e, h * mul // div, v, hp, vp, il):
                 return e[0]
     return None
 
@@ -49,7 +54,32 @@ CASES = [
     ((858, 525, 315, 599, False), '720X480P59_94'),
     ((864, 625, 312, 500, False), '720X576P50'),
     ((800, 525, 315, 599, False), None),               # 640x480: unsupported
+    ((1000, 525, 315, 599, False), None),              # and in deep colour
+    ((1200, 525, 315, 599, False), None),
 ]
+
+# M264: every advertised mode, from its CEA totals, as the receiver counts it
+# at 24, 30 and 36 bit: htotal x1, x1.25, x1.5, in a 12-bit counter.
+CEA = {
+    '1920X1080P60': (2200, 1125, 60, False),
+    '1920X1080P50': (2640, 1125, 50, False),
+    '1920X1080P30': (2200, 1125, 30, False),
+    '1920X1080P25': (2640, 1125, 25, False),
+    '1920X1080P24': (2750, 1125, 24, False),
+    '1920X1080I60': (2200, 1125, 60, True),
+    '1920X1080I50': (2640, 1125, 50, True),
+    '1280X720P60': (1650, 750, 60, False),
+    '1280X720P50': (1980, 750, 50, False),
+    '1280X720P30': (3300, 750, 30, False),
+    '720X480P59_94': (858, 525, 59.94, False),
+    '720X576P50': (864, 625, 50, False),
+}
+for name, (h, v, hz, il) in CEA.items():
+    lines = v / 2 if il else v
+    for num, den in (1, 1), (5, 4), (3, 2):
+        if h * num // den < 4096:
+            CASES.append(((h * num // den, v, int(hz * lines / 100),
+                           int(hz * 10), il), name))
 
 fails = 0
 for sample, want in CASES:

@@ -174,8 +174,12 @@ static void mz0380_resume_work_fn(struct work_struct *work)
 			 ret);
 	else
 		dev_info(&dev->pci->dev, "resume: card handshake complete\n");
-	if (!ret)
-		mz0380_it66121_queue(dev);
+	if (ret)
+		return;
+	/* M264: a cold-booted card lost the route probe selected */
+	if (dev->board != MZ0380_BOARD_UNKNOWN)
+		mz0380_select_hdmi_route(dev);
+	mz0380_it66121_queue(dev);
 }
 
 /* IRQ and DMA windows. A failure costs streaming, never the node. */

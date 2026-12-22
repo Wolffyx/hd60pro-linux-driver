@@ -65,6 +65,8 @@
 #define MZ0380_UNSUPPORTED_RETRY_MS	3000	/* a locked mode we cannot capture */
 #define MZ0380_PENDING_RECHECK_MS	2000	/* replacement pending, still live */
 #define MZ0380_MODE_FOLLOW_SETTLE_MS	4000	/* a new mode must hold this long  */
+#define MZ0380_RATE_WINDOW_MS		4000	/* frame events per rate check */
+#define MZ0380_PASSTHROUGH_POLL_MS	2000	/* idle source watch, HDMI OUT */
 #define MZ0380_CARD_READY_TIMEOUT_MS	15000	/* CMD_INIT retries after boot     */
 #define MZ0380_NO_SIGNAL_FPS		2
 /* A raw frame this recent means the source is live; no placeholder needed. */
@@ -280,6 +282,10 @@ struct mz0380_dev {
 	unsigned long follow_since;
 	bool follow_timing;
 	u32 mode_follow_restarts;	/* automatic replacements, per load */
+	/* M264: the source rate as the card's frame events show it */
+	u64 rate_window_ns;
+	u32 rate_window_events;
+	u32 rate_seen_fps;
 	u32 signal_recovery_attempts;
 	bool signal_recovering;
 	bool signal_lost_reported;
@@ -357,6 +363,7 @@ struct mz0380_dev {
 
 	/* HDMI OUT: the IT66121 transmitter (M261, PR #31) */
 	struct work_struct it66121_work;
+	struct delayed_work it66121_poll;	/* M264: idle source watch */
 	bool it66121_inited;
 	bool it66121_on;
 	bool it66121_audio_off;
@@ -394,6 +401,9 @@ struct mz0380_dev {
 	u8 audio_slots_seen;
 	u64 audio_first_ns;
 	u64 audio_last_ns;
+	/* M264: audio_bytes/audio_slots when the rate measurement began */
+	u64 audio_rate_base_bytes;
+	u64 audio_rate_base_slots;
 	u64 audio_alsa_bytes;
 	u64 audio_alsa_periods;
 	u64 audio_alsa_bails;
@@ -455,6 +465,7 @@ extern struct list_head mz0380_devlist;
 void mz0380_card_list(struct mz0380_dev *dev);
 int mz0380_card_setup(struct mz0380_dev *dev);
 void mz0380_card_cleanup(struct mz0380_dev *dev);
+void mz0380_select_hdmi_route(struct mz0380_dev *dev);
 
 /* ---- procfs (mz0380-proc.c) -------------------------------------------- */
 
@@ -595,6 +606,7 @@ int mz0380_mst3367_read_signal(struct mz0380_dev *dev,
 			       struct v4l2_dv_timings *out);
 int mz0380_mst3367_read_lock(struct mz0380_dev *dev, bool *locked,
 			     bool rearm_acquisition);
+int mz0380_mst3367_read_vrate(struct mz0380_dev *dev, u32 *mfps);
 void mz0380_mst3367_output_diag(struct mz0380_dev *dev, const char *tag);
 void mz0380_mst3367_apply_csc_mode(struct mz0380_dev *dev);
 int mz0380_mst3367_refresh_colourspace(struct mz0380_dev *dev);

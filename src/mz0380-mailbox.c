@@ -102,6 +102,15 @@ static int mz0380_send_command_locked(struct mz0380_dev *dev, u32 opcode,
 	unsigned int i;
 	u32 status = 0;
 	bool ack_slot_is_payload;
+	/*
+	 * M264: ep.ko hands opcodes 0x18-0x22 (SPI and I2C) to the card's
+	 * yuan_ioctrl, which stores the result and then sets STATUS bit0. They
+	 * raise no EVENT of their own, so a CMD_DONE seen meanwhile is a deferred
+	 * one from an earlier command; taking it as completion returned before
+	 * the result was stored, and that result landed in the next read.
+	 */
+	bool proxied = opcode >= MZ0380_CMD_PROXY_FIRST &&
+		       opcode <= MZ0380_CMD_PROXY_LAST;
 	int ret = 0;
 
 	/*
@@ -192,7 +201,7 @@ static int mz0380_send_command_locked(struct mz0380_dev *dev, u32 opcode,
 		u32 event;
 
 		do {
-			if (smp_load_acquire(&dev->cmd_complete)) {
+			if (!proxied && smp_load_acquire(&dev->cmd_complete)) {
 				if (!ack_slot_is_payload)
 					status = dev->cmd_last_status;
 				done = true;
@@ -224,7 +233,7 @@ static int mz0380_send_command_locked(struct mz0380_dev *dev, u32 opcode,
 					"EVENT=0x%08x during command 0x%x (%s), acked\n",
 					event, opcode,
 					cmd_done ? "cmd-done" : "other");
-				if (cmd_done) {
+				if (cmd_done && !proxied) {
 					done = true;
 					break;
 				}
@@ -274,7 +283,7 @@ static int mz0380_send_command_locked(struct mz0380_dev *dev, u32 opcode,
 			unsigned long flags;
 
 			spin_lock_irqsave(&dev->event_lock, flags);
-			if (!smp_load_acquire(&dev->cmd_complete))
+			if (proxied || !smp_load_acquire(&dev->cmd_complete))
 				mz0380_mb_snapshot_reply(dev);
 			spin_unlock_irqrestore(&dev->event_lock, flags);
 		}

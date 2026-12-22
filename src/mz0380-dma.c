@@ -22,6 +22,9 @@
 /* Header plus payload prefix: all the H.264 drain inspects of an empty slot. */
 #define MZ0380_H264_POISON_SPAN		(2 * PAGE_SIZE)
 
+/* No audio slot for this long (one is ~21 ms) ends a rate measurement. */
+#define MZ0380_AUDIO_GAP_NS		(500 * NSEC_PER_MSEC)
+
 /* --- IOVA placement ------------------------------------------------------- */
 
 static dma_addr_t mz0380_iova(u64 index)
@@ -73,8 +76,7 @@ static struct iommu_domain *mz0380_iova_domain(struct mz0380_dev *dev)
  * A block the page allocator cannot supply in one piece: fragmented host
  * pages behind the same contiguous card-visible IOVA, mapped one page at a
  * time. b is published only after every page is mapped; on failure the pages
- * already mapped are unmapped before any backing memory is released. This
- * fallback is deliberately x86-only.
+ * already mapped are unmapped before any backing memory is released.
  *
  * From pull request #3 (elsell), where it served the 4 MiB stream buffers and
  * the H.264 slots; adapted here to mz0380_map_block().
@@ -88,8 +90,6 @@ static int mz0380_map_block_fragmented(struct mz0380_dev *dev,
 	void *va;
 	int ret = -ENOMEM;
 
-	if (!IS_ENABLED(CONFIG_X86_64))
-		return -EOPNOTSUPP;
 	va = vzalloc(size);
 	if (!va)
 		return -ENOMEM;
@@ -111,8 +111,6 @@ static int mz0380_map_block_fragmented(struct mz0380_dev *dev,
 	}
 	b->va = va;
 	b->dma = iova;
-	pr_info("%s: fragmented buffer mapped at IOVA 0x%llx (%zu bytes)\n",
-		dev->name, (unsigned long long)iova, size);
 	return 0;
 fail:
 	dev_warn(&dev->pci->dev,
@@ -140,6 +138,19 @@ void mz0380_dma_blocks_count(const struct mz0380_dma_buf *bufs, unsigned int n,
 		else
 			(*contiguous)++;
 	}
+}
+
+static void mz0380_dma_blocks_report(struct mz0380_dev *dev, const char *name,
+				     const struct mz0380_dma_buf *bufs,
+				     unsigned int n)
+{
+	unsigned int contiguous, fragmented;
+
+	mz0380_dma_blocks_count(bufs, n, &contiguous, &fragmented);
+	if (fragmented)
+		dev_info(&dev->pci->dev,
+			 "%s window: %u of %u slots mapped from fragmented pages\n",
+			 name, fragmented, n);
 }
 
 /*
@@ -225,6 +236,8 @@ static int mz0380_h264_bufs_alloc(struct mz0380_dev *dev,
 			return ret;
 		}
 	}
+	mz0380_dma_blocks_report(dev, "H.264", dev->h264_bufs,
+				 MZ0380_STREAM_NR_BUFS);
 	return 0;
 }
 
@@ -264,6 +277,8 @@ static int mz0380_audio_bufs_alloc(struct mz0380_dev *dev,
 		       MZ0380_AUDIO_SLOT_MAP);
 	}
 	wmb();	/* poison visible before the card can be told the address */
+	mz0380_dma_blocks_report(dev, "audio", dev->audio_bufs,
+				 MZ0380_AUDIO_NR_SLOTS);
 	dev->audio_capable = true;
 	return 0;
 }
@@ -677,13 +692,24 @@ static void mz0380_audio_event_snapshot(struct mz0380_dev *dev, u32 event)
 {
 	u32 token = mz_mmio_read(dev, MZ0380_MB_EVT_PAYLOAD3);
 	unsigned long flags;
+	u64 now;
 	u16 next;
 
 	dma_rmb();
 	spin_lock_irqsave(&dev->frame_event_lock, flags);
-	if (!dev->audio_events)
-		dev->audio_first_ns = ktime_get_ns();
-	dev->audio_last_ns = ktime_get_ns();
+	now = ktime_get_ns();
+	/*
+	 * M264: silence (an unplug, a mode change) is not a slow clock: start
+	 * the rate measurement over after it. The worker has long consumed
+	 * every earlier slot by then, so its counters are the new baseline.
+	 */
+	if (!dev->audio_events ||
+	    now - dev->audio_last_ns > MZ0380_AUDIO_GAP_NS) {
+		dev->audio_first_ns = now;
+		dev->audio_rate_base_bytes = dev->audio_bytes;
+		dev->audio_rate_base_slots = dev->audio_slots;
+	}
+	dev->audio_last_ns = now;
 	dev->audio_events++;
 	next = (dev->audio_fifo_head + 1) % MZ0380_AUDIO_EVENT_FIFO_SIZE;
 	if (next == dev->audio_fifo_tail) {
@@ -707,11 +733,12 @@ u64 mz0380_audio_measured_mhz(struct mz0380_dev *dev)
 	u64 ms = div_u64(dev->audio_last_ns - dev->audio_first_ns,
 			 NSEC_PER_MSEC);
 	u32 frame_bytes = mz0380_aic_channels * mz0380_aic_bits / 8;
-	u64 bytes;
+	u64 bytes = dev->audio_bytes - dev->audio_rate_base_bytes;
+	u64 slots = dev->audio_slots - dev->audio_rate_base_slots;
 
-	if (!ms || !frame_bytes || dev->audio_slots < 2)
+	if (!ms || !frame_bytes || slots < 2)
 		return 0;
-	bytes = dev->audio_bytes - div64_u64(dev->audio_bytes, dev->audio_slots);
+	bytes -= div64_u64(bytes, slots);
 	return div64_u64(bytes * 1000000ULL, ms * frame_bytes);
 }
 
@@ -963,6 +990,8 @@ void mz0380_frame_events_start(struct mz0380_dev *dev)
 	dev->audio_events = 0;
 	dev->audio_slots = 0;
 	dev->audio_bytes = 0;
+	dev->audio_rate_base_bytes = 0;
+	dev->audio_rate_base_slots = 0;
 	dev->audio_empty = 0;
 	dev->audio_overrun = 0;
 	dev->audio_bad_token = 0;
